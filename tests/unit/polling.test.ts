@@ -279,7 +279,7 @@ describe('NfeClient.pollUntilComplete()', () => {
       );
 
       expect(urls()).toEqual(['https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id']);
-      expect(urls().some(url => url.includes('outro.example.com'))).toBe(false);
+      expect(urls().map(url => new URL(url).hostname)).toEqual(['api.nfe.io']);
     });
 
     it('a consulta pela raiz leva a chave e o User-Agent do cliente principal', async () => {
