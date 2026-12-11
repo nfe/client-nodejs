@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write # Required for NPM provenance
+      id-token: write # Trusted publishing (OIDC) e provenance
 
     steps:
       - name: Checkout code
@@ -24,12 +24,25 @@ jobs:
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
 
+      # Sem cache de dependencias: este job publica o pacote, e a documentacao do
+      # npm recomenda build de release sem cache do gerenciador de pacotes.
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '24.x'
           registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
+
+      # Trusted publishing exige npm CLI 11.5.1 ou mais novo (e Node 22.14.0 ou
+      # mais novo). Falha aqui, antes do build, e nao no ultimo passo.
+      - name: Check npm CLI version (trusted publishing)
+        run: |
+          MIN=11.5.1
+          NPM_VERSION=$(npm --version)
+          if [ "$(printf '%s\n' "$MIN" "$NPM_VERSION" | sort -V | head -n1)" != "$MIN" ]; then
+            echo "❌ npm $NPM_VERSION. Trusted publishing exige npm $MIN ou mais novo."
+            exit 1
+          fi
+          echo "✅ npm $NPM_VERSION"
 
       # A tag da release e a versao do package.json precisam concordar ANTES de
       # qualquer coisa cara rodar. Ate 2026-09-03 este passo so LIA a versao para
@@ -45,8 +58,9 @@ jobs:
         # substituida ANTES do bash parsear, entao um valor com metacaractere
         # vira comando. Nao e teorico -- `git check-ref-format` aceita `;`,
         # `$(...)`, crase, `&&` e `|` em nome de tag, e o `inputs.tag` do
-        # workflow_dispatch nao valida nada. Este job tem `id-token: write` e
-        # NPM_TOKEN: injecao aqui exfiltra a credencial que publica o pacote.
+        # workflow_dispatch nao valida nada. Este job tem `id-token: write`, que
+        # publica o pacote por trusted publishing: injecao aqui publicaria em nome
+        # do repositorio.
         # Passando por `env:`, o valor chega como dado e o bash nunca o reparseia.
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
@@ -119,15 +133,20 @@ jobs:
           echo ""
           echo "✅ All build artifacts present"
 
+      # Trusted publishing (OIDC): o npm troca o token OIDC deste job por uma
+      # credencial de publicacao. Nenhum passo de publicacao recebe NODE_AUTH_TOKEN:
+      # com o token no ambiente, um OIDC mal configurado passaria despercebido.
+      # Configuracao no npmjs.com (pacote nfe-io > Settings > Trusted publishing >
+      # GitHub Actions): organizacao `nfe`, repositorio `client-nodejs`, workflow
+      # `publish.yml`, sem environment, com `npm publish` permitido.
+      # O segredo NPM_TOKEN fica no repositorio, sem uso, ate a primeira
+      # publicacao verde por OIDC. Rollback: devolver o `env` com NODE_AUTH_TOKEN
+      # a estes dois passos e reexecutar o workflow pela tag.
       - name: Publish to NPM (dry-run)
         run: npm publish --dry-run
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Publish to NPM
         run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release Summary
         # Mesma razao do passo de checagem: valor por `env:`, nunca interpolado
