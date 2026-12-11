@@ -198,7 +198,12 @@ describe('HttpClient', () => {
       expect(fetchMock.mock.calls[0][1].method).toBe('PATCH');
     });
 
-    it('inherits retry behavior (503 then success), proving verb parity', async () => {
+    /**
+     * Até a 6.0.2, este teste exigia que o PATCH com 503 fosse repetido ("paridade de verbos").
+     * A issue #62 mudou a regra dos métodos que não são idempotentes: o PATCH sai uma vez só e o
+     * erro avisa que o resultado é incerto.
+     */
+    it('sends a PATCH once on 503 and marks the error as outcomeUnknown', async () => {
       fetchMock
         .mockResolvedValueOnce({
           ok: false,
@@ -214,10 +219,24 @@ describe('HttpClient', () => {
           json: async () => ({ ok: true }),
         });
 
-      const response = await httpClient.patch<{ ok: boolean }>('/test', {});
+      await expect(httpClient.patch('/test', {})).rejects.toMatchObject({
+        name: 'ServerError',
+        status: 503,
+        outcomeUnknown: true,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
 
-      expect(response.data).toEqual({ ok: true });
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+    it('inherits the timeout mapping: abort becomes TimeoutError, sent once', async () => {
+      const abortError = new Error('Aborted');
+      abortError.name = 'AbortError';
+      fetchMock.mockRejectedValue(abortError);
+
+      await expect(httpClient.patch('/test', {})).rejects.toMatchObject({
+        name: 'TimeoutError',
+        outcomeUnknown: true,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
   });
 

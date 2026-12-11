@@ -16,6 +16,21 @@ export class NfeError extends Error {
   public readonly details?: unknown;
   public readonly raw?: unknown;
 
+  /**
+   * `true` when a `POST` or `PATCH` may have reached the server and the SDK does not know the
+   * result: a timeout, a connection that dropped after the request was sent, a 5xx response, a 2xx
+   * response with an unreadable body, or an NFS-e issuance accepted (202) without a `Location`
+   * header. The document may have been created.
+   *
+   * Check before you send again. The SDK does not repeat these requests, and the API does not
+   * deduplicate an issuance. For an NFS-e, use `serviceInvoices.retrieveByExternalId` with the
+   * `externalId` you sent. For an NF-e or an NFC-e, list with `q: 'serie:<serie> AND number:<number>'`
+   * when you sent the series and the number.
+   *
+   * The SDK only sets `true`. In every other error, the field is absent.
+   */
+  declare readonly outcomeUnknown?: boolean;
+
   constructor(message: string, details?: unknown, code?: number) {
     super(message);
     this.name = this.constructor.name;
@@ -40,7 +55,15 @@ export class NfeError extends Error {
 
   /** Convert error to JSON for logging/debugging */
   toJSON() {
-    return {
+    const json: {
+      type: string;
+      name: string;
+      message: string;
+      code: number | undefined;
+      details: unknown;
+      stack: string | undefined;
+      outcomeUnknown?: true;
+    } = {
       type: this.type,
       name: this.name,
       message: this.message,
@@ -48,7 +71,22 @@ export class NfeError extends Error {
       details: this.details,
       stack: this.stack,
     };
+    // Só o erro marcado traz o campo, para o log mostrar o resultado incerto.
+    if (this.outcomeUnknown === true) json.outcomeUnknown = true;
+    return json;
   }
+}
+
+/**
+ * Marca o erro com `outcomeUnknown` e devolve o mesmo erro, para `throw markOutcomeUnknown(erro)`.
+ *
+ * Uso interno do SDK: `src/index.ts` não exporta esta função. Quem decide quando marcar é a camada
+ * HTTP (`POST` e `PATCH` com 5xx ou falha "talvez enviado") e o `create` da NFS-e (202 sem
+ * `Location`). O campo não muda a classe, a mensagem, o `code` nem o `status` do erro.
+ */
+export function markOutcomeUnknown<E extends NfeError>(error: E): E {
+  (error as { outcomeUnknown?: boolean }).outcomeUnknown = true;
+  return error;
 }
 
 // ============================================================================

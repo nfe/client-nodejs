@@ -16,7 +16,7 @@ import type {
   SendEmailResponse,
 } from '../types.js';
 import type { HttpClient } from '../http/client.js';
-import { InvoiceProcessingError, NotFoundError } from '../errors/index.js';
+import { InvoiceProcessingError, NotFoundError, markOutcomeUnknown } from '../errors/index.js';
 import { poll } from '../utils/polling.js';
 import { isTerminalFlowStatus } from '../types.js';
 
@@ -95,9 +95,13 @@ export class ServiceInvoicesResource {
       const location = response.headers['location'] || response.headers['Location'];
 
       if (!location) {
-        throw new InvoiceProcessingError(
-          'Async response (202) received but no Location header found',
-          { status: 202, headers: response.headers }
+        // A API aceitou a emissão, mas o chamador fica sem o id da nota: conferir antes de
+        // reenviar (outcomeUnknown, issue #62).
+        throw markOutcomeUnknown(
+          new InvoiceProcessingError(
+            'Async response (202) received but no Location header found',
+            { status: 202, headers: response.headers }
+          )
         );
       }
 
