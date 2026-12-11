@@ -20,6 +20,8 @@ import {
   INTEGRATION_TEST_CONFIG,
 } from './setup.js';
 import { NfeClient } from '../../src/core/client.js';
+import { PollingTimeoutError } from '../../src/core/errors/index.js';
+import type { ServiceInvoice } from '../../src/core/types.js';
 
 const hasApiKey = !!process.env.NFE_API_KEY;
 
@@ -142,33 +144,31 @@ describe.skipIf(!hasApiKey || !canEmit)('ServiceInvoices Integration Tests', () 
     }
   });
 
-  it.skipIf(skipIfNoApiKey())('should poll invoice until complete (if async)', { timeout: 90000 }, async () => {
+  // Até a 6.0.2, este teste testava `'location' in result`, campo que o resultado não tem no nível de
+  // cima: o ramo de polling nunca executava, e o defeito /v1/v1 passou sem aviso.
+  it.skipIf(skipIfNoApiKey())('should poll invoice until complete', { timeout: 90000 }, async () => {
     const invoiceData = createTestInvoiceData();
 
     logTestInfo('Creating service invoice with polling');
     const result = await client.serviceInvoices.create(testCompanyId, invoiceData);
 
-    // If async (202), poll until complete
-    if ('location' in result && result.location) {
-      logTestInfo('Polling invoice until complete', { location: result.location });
-
-      const completed = await client.pollUntilComplete(result.location, {
-        intervalMs: 2000,
-        timeoutMs: 60000, // 60 seconds
-      });
-
-      expect(completed).toBeDefined();
-      expect(completed.id).toBeDefined();
-      expect(['issued', 'completed']).toContain(completed.flowStatus || completed.status);
-
-      createdInvoiceIds.push(completed.id);
-      logTestInfo('Invoice completed', { id: completed.id, status: completed.status });
-    } else if ('id' in result) {
-      // Sync creation, already complete
-      createdInvoiceIds.push(result.id);
-      logTestInfo('Invoice created synchronously, no polling needed', { id: result.id });
+    // A emissão de NFS-e responde 202 + Location: sem o ramo assíncrono, o teste falha.
+    expect(result.status).toBe('async');
+    if (result.status !== 'async') {
+      throw new Error('A emissão não foi assíncrona: o ramo de polling não executou');
     }
-  }); // Longer timeout for polling
+    createdInvoiceIds.push(result.response.invoiceId);
+
+    logTestInfo('Polling invoice until complete', { location: result.response.location });
+    const completed = await client.pollUntilComplete<ServiceInvoice>(result.response.location, {
+      intervalMs: 2000,
+      maxAttempts: 30, // até 60 s
+    });
+
+    expect(completed.id).toBe(result.response.invoiceId);
+    expect(completed.flowStatus).toBe('Issued');
+    logTestInfo('Invoice completed', { id: completed.id, flowStatus: completed.flowStatus });
+  });
 
   it.skipIf(skipIfNoApiKey())('should use createAndWait helper', { timeout: 90000 }, async () => {
     const invoiceData = createTestInvoiceData();
@@ -352,22 +352,16 @@ describe.skipIf(!hasApiKey || !canEmit)('ServiceInvoices Integration Tests', () 
     const invoiceData = createTestInvoiceData();
     const result = await client.serviceInvoices.create(testCompanyId, invoiceData);
 
-    // If async, test timeout
-    if ('location' in result && result.location) {
-      logTestInfo('Testing polling timeout', { location: result.location });
-
-      await expect(
-        client.pollUntilComplete(result.location, {
-          intervalMs: 1000,
-          timeoutMs: 3000, // Very short timeout
-        })
-      ).rejects.toThrow(/timeout/i);
-
-      // Extract and save invoice ID for cleanup
-      const match = result.location.match(/serviceinvoices\/([^/]+)/);
-      if (match) {
-        createdInvoiceIds.push(match[1]);
-      }
+    expect(result.status).toBe('async');
+    if (result.status !== 'async') {
+      throw new Error('A emissão não foi assíncrona: o ramo de polling não executou');
     }
+    createdInvoiceIds.push(result.response.invoiceId);
+
+    // Uma consulta só, logo depois do 202: a nota ainda está em processamento. O teste depende disso.
+    logTestInfo('Testing polling timeout', { location: result.response.location });
+    await expect(
+      client.pollUntilComplete(result.response.location, { maxAttempts: 1 })
+    ).rejects.toThrow(PollingTimeoutError);
   });
 });

@@ -15,10 +15,17 @@ import type {
   NfeConfig,
   RequiredNfeConfig,
   ServiceInvoice,
-  PollOptions
+  PollOptions,
+  FlowStatus
 } from './types.js';
+import { isTerminalFlowStatus } from './types.js';
 import { HttpClient, createDefaultRetryConfig, buildHttpConfig } from './http/client.js';
-import { ErrorFactory, ConfigurationError, PollingTimeoutError } from './errors/index.js';
+import {
+  ErrorFactory,
+  ConfigurationError,
+  PollingTimeoutError,
+  InvoiceProcessingError
+} from './errors/index.js';
 
 // Resource imports
 import {
@@ -57,6 +64,9 @@ import { VERSION as PKG_VERSION } from '../version.js';
 
 /** Base URL for CT-e API (Transportation Invoices) */
 export const CTE_API_BASE_URL = 'https://api.nfse.io';
+
+/** Path que começa com segmento de versão: `/v1/…`, `/v2/…`, `/v3/…`. */
+const VERSIONED_PATH = /^\/v\d+(?:[/?]|$)/;
 
 /** Base URL for Legal Entity API (CNPJ Lookup) */
 export { LEGAL_ENTITY_API_BASE_URL } from './resources/index.js';
@@ -1271,9 +1281,12 @@ export class NfeClient {
    * Poll a resource until it completes or times out
    *
    * @template T - Type of the resource being polled
-   * @param locationUrl - URL or path to poll
+   * @param locationUrl - The `Location` of a 202: an absolute URL or a path. A path that starts
+   * with a version (`/v1/…`) is resolved from the API root (`baseUrl` without its final `/v<n>`);
+   * a path without a version, from `baseUrl`. The request always goes to the `baseUrl` host.
    * @param options - Polling configuration
-   * @returns Promise that resolves when resource is complete
+   * @returns Promise that resolves with the resource when its `flowStatus` is `Issued` or `Cancelled`
+   * @throws {InvoiceProcessingError} At once, if `flowStatus` is `IssueFailed` or `CancelFailed`
    * @throws {PollingTimeoutError} If polling exceeds maxAttempts
    *
    * @description
@@ -1320,31 +1333,27 @@ export class NfeClient {
       intervalMs = 2000
     } = options;
 
+    const path = this.extractPathFromUrl(locationUrl);
+    let rootClient: HttpClient | undefined;
+
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       // Wait before polling (except first attempt)
       if (attempt > 0) {
         await this.sleep(intervalMs);
       }
 
+      let data: unknown;
       try {
-        // Extract path from full URL for HTTP client
-        const path = this.extractPathFromUrl(locationUrl);
-        const response = await this.getMainHttpClient().get<any>(path);
-
-        // Check completion status
-        if (this.isCompleteResponse(response.data)) {
-          return response.data as T;
+        // Path com versão (`/v1/…`, `/v2/…`) vai para a raiz da API; sem versão, para a baseUrl.
+        let http: HttpClient;
+        if (VERSIONED_PATH.test(path)) {
+          rootClient ??= this.createApiRootHttpClient();
+          http = rootClient;
+        } else {
+          http = this.getMainHttpClient();
         }
-
-        if (this.isFailedResponse(response.data)) {
-          throw new PollingTimeoutError(
-            `Resource processing failed: ${response.data.error || 'Unknown error'}`,
-            response.data
-          );
-        }
-
-        // Continue polling if still in progress
-
+        const response = await http.get<any>(path);
+        data = response.data;
       } catch (error) {
         // If it's the last attempt, throw the error
         if (attempt === maxAttempts - 1) {
@@ -1352,7 +1361,15 @@ export class NfeClient {
         }
 
         // For other attempts, continue polling (might be temporary network issue)
+        continue;
       }
+
+      // Fora do catch: a falha de processamento chega ao chamador nesta tentativa.
+      if (this.isSettledResponse(data)) {
+        return data as T;
+      }
+
+      // Continue polling if still in progress
     }
 
     throw new PollingTimeoutError(
@@ -1361,6 +1378,10 @@ export class NfeClient {
     );
   }
 
+  /**
+   * Path e query do `Location`. De uma URL absoluta, o host é descartado: a consulta vai sempre ao
+   * host da `baseUrl`, e a chave de API nunca sai para um host tirado de uma resposta.
+   */
   private extractPathFromUrl(url: string): string {
     try {
       const urlObj = new URL(url);
@@ -1369,6 +1390,66 @@ export class NfeClient {
       // If URL parsing fails, assume it's already a path
       return url.startsWith('/') ? url : `/${url}`;
     }
+  }
+
+  /**
+   * Cliente HTTP com base na raiz da API: a `baseUrl` sem o segmento de versão final
+   * (`https://api.nfe.io/v1` → `https://api.nfe.io`). O `Location` da emissão já traz a versão
+   * (`/v1/companies/…`); somado à base com `/v1`, a URL ficava `/v1/v1/…` até a 6.0.2.
+   *
+   * Criado a cada chamada de `pollUntilComplete`, com a chave, o timeout e a retentativa do cliente
+   * principal. Fora do cache de propósito: `updateConfig` não deixa um cliente velho para trás.
+   */
+  private createApiRootHttpClient(): HttpClient {
+    const apiKey = this.resolveMainApiKey();
+    if (!apiKey) {
+      throw new ConfigurationError(
+        'API key required for this resource. Set "apiKey" in config or NFE_API_KEY environment variable.'
+      );
+    }
+    const rootUrl = this.config.baseUrl.replace(/\/+$/, '').replace(/\/v\d+$/, '');
+    return new HttpClient(
+      buildHttpConfig(apiKey, rootUrl, this.config.timeout, this.config.retryConfig)
+    );
+  }
+
+  /**
+   * A consulta chegou a um estado final? Devolve `true` quando o recurso está pronto e lança quando
+   * o processamento falhou. Devolve `false` enquanto ele está em andamento.
+   *
+   * Primeiro o `flowStatus` da NFS-e, com a grafia da API (`Issued`, `IssueFailed`, …). Até a 6.0.2,
+   * só valiam os critérios abaixo, em minúsculas, e uma nota pronta terminava em
+   * `PollingTimeoutError`. Os critérios antigos continuam, para quem dependa deles.
+   */
+  private isSettledResponse(data: unknown): boolean {
+    const resource = (data ?? {}) as { flowStatus?: unknown; flowMessage?: unknown; error?: unknown };
+    const flowStatus = resource.flowStatus;
+    if (typeof flowStatus === 'string' && isTerminalFlowStatus(flowStatus as FlowStatus)) {
+      if (flowStatus === 'IssueFailed' || flowStatus === 'CancelFailed') {
+        throw new InvoiceProcessingError(
+          `Invoice processing failed with status: ${flowStatus}`,
+          {
+            flowStatus,
+            flowMessage: resource.flowMessage,
+            invoice: data,
+          }
+        );
+      }
+      return true;
+    }
+
+    if (this.isCompleteResponse(data)) {
+      return true;
+    }
+
+    if (this.isFailedResponse(data)) {
+      throw new PollingTimeoutError(
+        `Resource processing failed: ${String(resource.error || 'Unknown error')}`,
+        data
+      );
+    }
+
+    return false;
   }
 
   private isCompleteResponse(data: any): boolean {

@@ -283,22 +283,32 @@ describe('Client Polling Integration', () => {
     });
 
     it('should work with full URLs', async () => {
+      // Afirma a URL que o fetch recebe. Até a 6.0.2, este teste afirmava o path entregue ao `get`
+      // do cliente interno e passava enquanto a URL real tinha /v1/v1.
       const completedResource = { status: 'issued', id: 'test' };
-
-      vi.spyOn(mockHttpClient, 'get').mockResolvedValue({
-        data: completedResource,
-        status: 200,
-        headers: {},
-      });
-
-      const result = await client.pollUntilComplete(
-        'https://api.nfe.io/v1/companies/company-id/serviceinvoices/invoice-id'
+      const originalFetch = global.fetch;
+      const fetchMock = vi.fn().mockImplementation(
+        async () =>
+          new Response(JSON.stringify(completedResource), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
       );
+      global.fetch = fetchMock as any;
 
-      expect(result.status).toBe('issued');
-      expect(mockHttpClient.get).toHaveBeenCalledWith(
-        '/v1/companies/company-id/serviceinvoices/invoice-id'
-      );
+      try {
+        const result = await client.pollUntilComplete(
+          'https://api.nfe.io/v1/companies/company-id/serviceinvoices/invoice-id'
+        );
+
+        expect(result.status).toBe('issued');
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0]![0]).toBe(
+          'https://api.nfe.io/v1/companies/company-id/serviceinvoices/invoice-id'
+        );
+      } finally {
+        global.fetch = originalFetch;
+      }
     });
   });
 
