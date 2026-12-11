@@ -40,6 +40,27 @@ export type CancelInvoiceResponse =
   | { status: 'immediate'; invoice: ServiceInvoiceData }
   | { status: 'async'; response: ServiceInvoiceAsyncResponse };
 
+/**
+ * The invoice that a lookup by external id found, or `undefined`.
+ *
+ * The API answers a list, `{ serviceInvoices: [...], page }`, and `200` with an empty list when no
+ * invoice has the external id (measured 2026-12-11). The OpenAPI declares a single invoice, so that
+ * shape is read too. Only an item with the same `externalId` counts. An `IssueFailed` invoice is
+ * returned only when no other item matches.
+ */
+function pickByExternalId(body: unknown, externalId: string): ServiceInvoiceData | undefined {
+  if (!body || typeof body !== 'object') return undefined;
+  const list = (body as { serviceInvoices?: unknown }).serviceInvoices;
+  const items: unknown[] = Array.isArray(list) ? list : 'id' in body ? [body] : [];
+  const matches = items.filter(
+    (item): item is ServiceInvoiceData =>
+      !!item &&
+      typeof item === 'object' &&
+      (item as { externalId?: unknown }).externalId === externalId
+  );
+  return matches.find((item) => item.flowStatus !== 'IssueFailed') ?? matches[0];
+}
+
 // ============================================================================
 // Service Invoices Resource
 // ============================================================================
@@ -196,26 +217,43 @@ export class ServiceInvoicesResource {
   }
 
   /**
-   * Retrieve a service invoice by the caller's external id (idempotency key).
+   * Retrieve a service invoice by the caller's external id.
+   *
+   * Use it to check whether an issuance exists before you send it again, for example after an
+   * error with `outcomeUnknown` set to `true`. The method returns the invoice whose `externalId`
+   * is equal to the one given. When more than one invoice has it, the method returns the first
+   * one that is not `IssueFailed`.
    *
    * @param companyId - Company ID (GUID)
    * @param externalId - The `externalId` supplied at creation
    * @returns The matching invoice
-   * @throws {NotFoundError} If no invoice with that external id exists
+   * @throws {NotFoundError} If no invoice has that external id
+   *
+   * @example
+   * ```typescript
+   * try {
+   *   const invoice = await nfe.serviceInvoices.retrieveByExternalId(companyId, 'order-123');
+   *   console.log(invoice.id, invoice.flowStatus);
+   * } catch (error) {
+   *   if (!isNotFoundError(error)) throw error;
+   *   // No invoice has this external id.
+   * }
+   * ```
    */
   async retrieveByExternalId(
     companyId: string,
     externalId: string
   ): Promise<ServiceInvoiceData> {
-    const path = `/companies/${companyId}/serviceinvoices/external/${externalId}`;
-    const response = await this.http.get<ServiceInvoiceData>(path);
-    if (!response.data) {
+    const path = `/companies/${companyId}/serviceinvoices/external/${encodeURIComponent(externalId)}`;
+    const response = await this.http.get<unknown>(path);
+    const invoice = pickByExternalId(response.data, externalId);
+    if (!invoice) {
       throw new NotFoundError(`Invoice with externalId ${externalId} not found`, {
         companyId,
         externalId,
       });
     }
-    return response.data;
+    return invoice;
   }
 
   /**
