@@ -36,6 +36,10 @@ const nfe = new NfeClient({
 | `timeout` | `number` | Timeout por requisição, em ms. |
 | `retryConfig` | `RetryConfig` | `maxRetries`, `baseDelay`, `maxDelay?`, `backoffMultiplier?`. |
 
+O `retryConfig` controla quantas vezes o SDK repete e quanto ele espera. Ele não
+muda quais métodos repetem: `POST` e `PATCH` só repetem quando a conexão não
+abriu. Veja a regra completa em [Erros](./errors.md#retry).
+
 :::info Duas chaves, dois escopos
 Recursos de **dados/consulta** (endereço, CNPJ, CPF) usam `dataApiKey` (com
 fallback para `apiKey`). Os demais usam `apiKey`. Veja

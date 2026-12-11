@@ -133,6 +133,7 @@ Prefer `fetchEventTypes()` over the deprecated hardcoded `getAvailableEvents()`.
 
 - `serviceInvoices.cancelAndWait(companyId, invoiceId, options?)` — polls until the async
   cancellation settles (`cancel()` returns a discriminated `CancelInvoiceResponse`).
-- `serviceInvoices.retrieveByExternalId(companyId, externalId)` — idempotency/reconciliation.
+- `serviceInvoices.retrieveByExternalId(companyId, externalId)` — finds the invoice by the
+  `externalId` sent at issuance; throws `NotFoundError` when no invoice has it (6.0.3+).
 - `companies.exists(companyId)` — `HEAD` check (404 → `false`).
 - `stateTaxes.switchAuthorizer(companyId, stateTaxId, data?)` — NF-e authorizer switch.

@@ -33,9 +33,10 @@ class NfeError extends Error {
   readonly status?: number;     // Alias for code
   readonly details?: unknown;   // API error details (often has message, errors array)
   readonly raw?: unknown;       // Raw response body
+  readonly outcomeUnknown?: boolean; // true: a POST/PATCH may have reached the API (see Retry Behavior)
 
   get statusCode(): number | undefined;  // Getter alias for code
-  toJSON(): object;                       // Serializable representation
+  toJSON(): object;                       // Serializable representation (includes outcomeUnknown when true)
 }
 ```
 
@@ -47,10 +48,10 @@ class NfeError extends Error {
 | `ValidationError` | 400/422 | Bad request data | `details` has field-level errors |
 | `NotFoundError` | 404 | Resource doesn't exist | Check ID/access key |
 | `ConflictError` | 409 | Duplicate resource | Existing resource info in `details` |
-| `RateLimitError` | 429 | Too many requests | Auto-retried by HTTP client |
-| `ServerError` | 5xx | Server failures | Auto-retried by HTTP client |
-| `ConnectionError` | - | Network/DNS failure | Auto-retried by HTTP client |
-| `TimeoutError` | - | Request exceeded timeout | Increase `timeout` config |
+| `RateLimitError` | 429 | Too many requests | Auto-retried for GET/HEAD/PUT/DELETE only |
+| `ServerError` | 5xx | Server failures | Auto-retried for GET/HEAD/PUT/DELETE only; on POST/PATCH, `outcomeUnknown: true` |
+| `ConnectionError` | - | Network/DNS failure | Auto-retried; POST/PATCH only when the connection did not open |
+| `TimeoutError` | - | Request exceeded timeout | GET/HEAD/PUT/DELETE retried; on POST/PATCH, `outcomeUnknown: true` |
 | `ConfigurationError` | - | Bad SDK config | Missing apiKey, bad env, etc. |
 | `PollingTimeoutError` | - | Polling exceeded timeout | Increase polling `timeout` option |
 | `InvoiceProcessingError` | - | Invoice failed processing | `details.flowStatus`, `details.flowMessage` |
@@ -117,7 +118,8 @@ import { BadRequestError, APIError, InternalServerError } from 'nfe-io';
 
 ## Retry Configuration
 
-The HTTP client automatically retries on transient failures.
+The HTTP client retries some failures on its own. The rule depends on the HTTP method and on the
+phase of the failure (since 6.0.3; issue #62).
 
 ### Default Configuration
 
@@ -132,16 +134,59 @@ The HTTP client automatically retries on transient failures.
 
 ### Retry Behavior
 
-| Condition | Retried? |
-|-----------|----------|
-| 5xx server errors | Yes |
-| 429 rate limit | Yes |
-| Network errors | Yes |
-| Request timeout | Yes |
-| 4xx client errors (except 429) | No |
-| `AuthenticationError` (401) | No |
-| `ValidationError` (400) | No |
-| `NotFoundError` (404) | No |
+| Method | 429 | 5xx | Connection did not open | Request may have been sent |
+|--------|-----|-----|-------------------------|----------------------------|
+| `GET`, `HEAD`, `PUT`, `DELETE` | Retried | Retried | Retried | Retried |
+| `POST`, `PATCH` | No | No | Retried | No |
+
+- **Connection did not open:** connection refused, connection not completed, or host name not
+  resolved. No request reached the API.
+- **Request may have been sent:** timeout, connection dropped after the request was sent, or a 2xx
+  response with an unreadable body.
+- No method retries another 4xx response (`AuthenticationError`, `ValidationError`,
+  `NotFoundError`, ...) or an SDK error while building the request.
+- `retryConfig` sets how many times and how long to wait. It does not change which methods are
+  retried, and no option turns POST retries back on.
+
+**Why POST and PATCH are not retried:** they create or change resources, and the API does not
+deduplicate an issuance. A retry after a lost response can issue a second invoice.
+
+**`outcomeUnknown`:** when a `POST` or `PATCH` fails and the request may have reached the API (the
+cases above, a 5xx, or an NFS-e issuance accepted with 202 and no `Location`), the error has
+`outcomeUnknown: true`. The class does not change (`TimeoutError`, `ServerError`, ...). Check
+before you send again; never call `retrieve()`, which needs the id the lost response carried:
+
+```typescript
+import { isNfeError, isNotFoundError } from 'nfe-io';
+
+const externalId = `order-${order.id}`; // your own key, unique per invoice
+try {
+  await nfe.serviceInvoices.create(companyId, { ...invoiceData, externalId });
+} catch (error) {
+  if (!isNfeError(error) || error.outcomeUnknown !== true) throw error;
+  try {
+    const invoice = await nfe.serviceInvoices.retrieveByExternalId(companyId, externalId);
+    console.log('Invoice exists:', invoice.id); // do not send again
+  } catch (lookup) {
+    if (!isNotFoundError(lookup)) throw lookup;
+    // Not found yet: query again after an interval before you send again.
+  }
+}
+```
+
+- NFS-e: send an `externalId` in every issuance and check with `retrieveByExternalId`. It returns
+  the invoice and throws `NotFoundError` when no invoice has that `externalId`; when several have
+  it, it returns the first one that is not `IssueFailed`. Before 6.0.3 it returns the API envelope
+  `{ serviceInvoices, page }` typed as the invoice and never throws `NotFoundError`: read
+  `serviceInvoices` (an empty list means no invoice has the `externalId`).
+- NF-e and NFC-e: when you sent `serie` and `number`, list with
+  ``q: `serie:${serie} AND number:${number}` `` (no quotes around the values), plus the required
+  `environment`.
+- Without these keys, there is nothing to check by, and a retry can issue the document twice.
+
+**Versions before 6.0.3** retry POST and PATCH on timeout, network failure, 429 and 5xx. Mitigation
+until you upgrade: a separate client for issuance with
+`retryConfig: { maxRetries: 0, baseDelay: 1000 }` (`baseDelay` is required by `RetryConfig`).
 
 ### Backoff Formula
 
@@ -169,7 +214,8 @@ const nfe = new NfeClient({
 
 ## Polling Utility
 
-The internal polling utility powers `createAndWait()` and `pollUntilComplete()`.
+The internal polling utility powers `createAndWait()` and `cancelAndWait()`.
+`pollUntilComplete()` has its own loop and does not use it.
 
 ### Generic Poll Function
 
@@ -190,17 +236,27 @@ interface PollingOptions<T> {
 
 ### NfeClient.pollUntilComplete()
 
-Direct access to polling on the client:
+Direct access to polling on the client, with the `Location` of a 202:
 
 ```typescript
-const result = await nfe.pollUntilComplete<ServiceInvoiceData>(
-  locationUrl,   // URL from 202 response Location header
-  {
-    maxAttempts: 30,     // Default: 30
-    intervalMs: 2000,    // Default: 2000ms
-  }
-);
+const result = await nfe.serviceInvoices.create(companyId, data);
+
+if (result.status === 'async') {
+  const invoice = await nfe.pollUntilComplete<ServiceInvoiceData>(
+    result.response.location,  // path from the 202 Location header
+    {
+      maxAttempts: 30,     // Default: 30
+      intervalMs: 2000,    // Default: 2000ms
+    }
+  );
+}
 ```
+
+- Ends when `flowStatus` is `Issued` or `Cancelled` and returns the invoice.
+- Throws `InvoiceProcessingError` at once when `flowStatus` is `IssueFailed` or `CancelFailed`.
+- Throws `PollingTimeoutError` after `maxAttempts`.
+- A path with a version (`/v1/...`) is resolved from the API root; the request always goes to the
+  `baseUrl` host. Before 6.0.3, the URL had `/v1/v1` and the function never finished.
 
 ### Polling Best Practices
 

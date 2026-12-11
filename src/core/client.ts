@@ -87,7 +87,7 @@ export { NATURAL_PERSON_API_BASE_URL } from './resources/index.js';
  *
  * **Features:**
  * - Zero runtime dependencies (uses native fetch)
- * - Automatic retry with exponential backoff
+ * - Automatic retry with exponential backoff (`POST` and `PATCH` only when the connection did not open)
  * - TypeScript type safety
  * - Async invoice processing with polling utilities
  * - Environment detection and validation
@@ -98,7 +98,7 @@ export { NATURAL_PERSON_API_BASE_URL } from './resources/index.js';
  *
  * const nfe = new NfeClient({
  *   apiKey: 'your-api-key',
- *   environment: 'production' // or 'sandbox'
+ *   environment: 'production' // or 'development'
  * });
  *
  * // Create a company
@@ -133,16 +133,14 @@ export { NATURAL_PERSON_API_BASE_URL } from './resources/index.js';
  * ```typescript
  * // Method 1: Manual polling
  * const result = await nfe.serviceInvoices.create(companyId, data);
- * if (result.status === 'pending') {
- *   const invoice = await nfe.pollUntilComplete(
- *     () => nfe.serviceInvoices.retrieve(companyId, result.id)
- *   );
+ * if (result.status === 'async') {
+ *   const invoice = await nfe.pollUntilComplete(result.response.location);
  * }
  *
  * // Method 2: Automatic polling (recommended)
  * const invoice = await nfe.serviceInvoices.createAndWait(companyId, data, {
- *   maxAttempts: 30,
- *   interval: 2000 // Check every 2 seconds
+ *   timeout: 120000,    // Wait up to 2 minutes
+ *   initialDelay: 2000  // First check after 2 seconds
  * });
  * ```
  *
@@ -1298,15 +1296,15 @@ export class NfeClient {
    * ```typescript
    * const result = await nfe.serviceInvoices.create(companyId, data);
    *
-   * if (result.status === 'pending') {
-   *   const invoice = await nfe.pollUntilComplete(result.location);
+   * if (result.status === 'async') {
+   *   const invoice = await nfe.pollUntilComplete(result.response.location);
    *   console.log('Invoice issued:', invoice.number);
    * }
    * ```
    *
    * @example With custom polling options
    * ```typescript
-   * const invoice = await nfe.pollUntilComplete(locationUrl, {
+   * const invoice = await nfe.pollUntilComplete(result.response.location, {
    *   maxAttempts: 60,  // Poll up to 60 times
    *   intervalMs: 3000  // Wait 3 seconds between attempts
    * });
@@ -1316,8 +1314,8 @@ export class NfeClient {
    * ```typescript
    * // Instead of manual polling, use the convenience method:
    * const invoice = await nfe.serviceInvoices.createAndWait(companyId, data, {
-   *   maxAttempts: 30,
-   *   interval: 2000
+   *   timeout: 120000,    // Wait up to 2 minutes
+   *   initialDelay: 2000  // First check after 2 seconds
    * });
    * ```
    *

@@ -256,6 +256,86 @@ describe('métodos sem caminho de sucesso × documentação', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Campos e opções que não existem no tipo público (retentativa e polling)
+// ---------------------------------------------------------------------------
+
+/**
+ * Em 2026-12-10, a documentação de retentativa e de polling citava campos e opções que não existem
+ * em nenhum tipo público (issue #62): `retryableStatuses` no `RetryConfig`, `erro.retryAfter`, o
+ * resultado do `create` lido como `result.location` e `result.status === 'pending'`, `timeoutMs` no
+ * `pollUntilComplete`, `pollingInterval` e `maxWaitTime` no `createAndWait`, e `waitForComplete` no
+ * `createBatch`, que usa `waitForCompletion`. Um exemplo copiado não compilava, ou compilava e
+ * ignorava a opção.
+ *
+ * O texto novo não cita esses nomes nem para dizer que não existem.
+ *
+ * LIMITE, de propósito: ficam de fora `maxAttempts` e `interval` nas opções do `createAndWait`.
+ * `maxAttempts` existe em `PollOptions` (`pollUntilComplete`), e `interval` é genérico demais para
+ * uma busca. O JSDoc também fica de fora: ele é conferido no `.d.ts` do pacote.
+ */
+const IDENTIFICADORES_INEXISTENTES: Array<[RegExp, string]> = [
+  [/\bretryableStatuses\b/, 'RetryConfig não tem esse campo'],
+  [/\bretryAfter\b/, 'RateLimitError não tem esse campo'],
+  [/\btimeoutMs\b/, 'PollOptions usa maxAttempts e intervalMs'],
+  [/\bpollingInterval\b/, 'as opções do createAndWait não têm esse campo'],
+  [/\bmaxWaitTime\b/, 'as opções do createAndWait usam timeout'],
+  [/\bwaitForComplete\b/, 'createBatch usa waitForCompletion'],
+  [/\bresult\.location\b/, 'o 202 do create traz result.response.location'],
+  [/\bresult\.status\s*===\s*'pending'/, "o create devolve status 'immediate' ou 'async'"],
+];
+
+function identificadoresInexistentes(arquivo: string, texto: string): string[] {
+  const achados: string[] = [];
+  texto.split('\n').forEach((linha, i) => {
+    for (const [padrao, motivo] of IDENTIFICADORES_INEXISTENTES) {
+      const m = padrao.exec(linha);
+      if (m) achados.push(`${arquivo}:${i + 1}: ${m[0]} (${motivo})`);
+    }
+  });
+  return achados;
+}
+
+describe('campos e opções inexistentes × documentação', () => {
+  it('o README, docs/ e a skill não citam campo ou opção que não existe', () => {
+    const arquivos = [
+      'README.md',
+      ...listarRecursivo('docs', ['.md']),
+      ...listarRecursivo('skills', ['.md']),
+    ].filter(existsSync);
+
+    const achados = arquivos.flatMap(a => identificadoresInexistentes(a, readFileSync(a, 'utf8')));
+
+    expect(
+      achados,
+      `Documentação cita campo ou opção que não existe:\n  ${achados.join('\n  ')}`
+    ).toEqual([]);
+  });
+
+  it('a verificação pega de verdade cada nome e não confunde os nomes certos', () => {
+    // Guarda da guarda: um exemplo de cada forma antiga.
+    const antigo = [
+      "retryConfig: { retryableStatuses: [503] }",
+      'console.log(erro.retryAfter);',
+      'pollUntilComplete(loc, { timeoutMs: 60000 });',
+      'createAndWait(id, data, { pollingInterval: 2000 });',
+      'createAndWait(id, data, { maxWaitTime: 60000 });',
+      'createBatch(id, notas, { waitForComplete: true });',
+      'pollUntilComplete(result.location);',
+      "if (result.status === 'pending') {",
+    ].join('\n');
+    expect(identificadoresInexistentes('x.md', antigo)).toHaveLength(IDENTIFICADORES_INEXISTENTES.length);
+
+    const certo = [
+      'createBatch(id, notas, { waitForCompletion: true });',
+      'pollUntilComplete(result.response.location, { maxAttempts: 30, intervalMs: 2000 });',
+      "if (result.status === 'async') {",
+      'retryConfig: { maxRetries: 0, baseDelay: 1000 }',
+    ].join('\n');
+    expect(identificadoresInexistentes('x.md', certo)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Links relativos
 // ---------------------------------------------------------------------------
 

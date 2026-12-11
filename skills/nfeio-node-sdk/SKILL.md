@@ -210,7 +210,7 @@ try {
 }
 ```
 
-All error objects have: `message`, `type`, `code`/`status`/`statusCode`, `details`, `raw`, `toJSON()`.
+All error objects have: `message`, `type`, `code`/`status`/`statusCode`, `details`, `raw`, `toJSON()`, and `outcomeUnknown` when a `POST`/`PATCH` may have reached the API (see pitfall 16).
 
 ## Core Pattern: Pagination
 
@@ -399,6 +399,8 @@ on the live API — fetch the real list with `await nfe.webhooks.fetchEventTypes
     invoice. That route never existed. `invoiceId` is now required.
 
 14. **Product invoice PDF**: `productInvoices.downloadPdf()` returns `NfeFileResource` (object with `uri`), not a `Buffer`. Use `productInvoiceQuery.downloadPdf(accessKey)` for a raw Buffer.
+
+16. **A failed `POST` is not retried, and it may have issued the invoice** (since 6.0.3, issue #62): `POST` and `PATCH` are retried only when the connection did not open. On a timeout, a dropped connection, a 5xx or an NFS-e 202 without `Location`, the error has `outcomeUnknown: true` and the invoice may exist; the API does not deduplicate an issuance. Do not send again blindly and do not call `retrieve()` (it needs the id the lost response carried). Send an `externalId` in every NFS-e issuance and check with `serviceInvoices.retrieveByExternalId(companyId, externalId)`; for NF-e/NFC-e, list with `q: 'serie:<serie> AND number:<number>'` when you sent them. Versions before 6.0.3 retry POST on timeout, 429 and 5xx: use a separate issuance client with `retryConfig: { maxRetries: 0, baseDelay: 1000 }`. In those versions, `retrieveByExternalId` returns the API envelope `{ serviceInvoices, page }` typed as the invoice and never throws `NotFoundError`: read `serviceInvoices` (an empty list means no invoice has the `externalId`). Details: `references/error-handling-and-patterns.md`.
 
 ## Decision Tree: "I want to..."
 

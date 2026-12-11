@@ -3,7 +3,7 @@
  *
  * @description
  * Modern TypeScript SDK for NFE.io API with zero runtime dependencies.
- * Compatible with Node.js 18+ and modern JavaScript runtimes.
+ * Compatible with Node.js 22+ and modern JavaScript runtimes.
  *
  * @example Basic Usage
  * ```typescript
@@ -11,7 +11,7 @@
  *
  * const nfe = new NfeClient({
  *   apiKey: 'your-api-key',
- *   environment: 'production' // or 'sandbox'
+ *   environment: 'production' // or 'development'
  * });
  *
  * // Create a service invoice
@@ -26,8 +26,8 @@
  * ```typescript
  * // Automatically poll until invoice is processed
  * const invoice = await nfe.serviceInvoices.createAndWait('company-id', data, {
- *   maxAttempts: 30,
- *   interval: 2000
+ *   timeout: 120000,    // Wait up to 2 minutes
+ *   initialDelay: 2000  // First check after 2 seconds
  * });
  * ```
  *
