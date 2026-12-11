@@ -44,14 +44,77 @@ describe('companies.exists (HEAD /v2/companies/{id})', () => {
 });
 
 describe('serviceInvoices.retrieveByExternalId', () => {
-  it('GETs the external/{id} path', async () => {
+  // The API answers a list envelope, and 200 with an empty list when no invoice has the external
+  // id (measured 2026-12-11). The OpenAPI declares a single invoice. Until 6.0.2 the method
+  // returned the envelope as if it were the invoice and never threw NotFoundError.
+  function lookup(data: unknown) {
     const http = mockHttp();
-    http.get.mockResolvedValue({ status: 200, headers: {}, data: { id: 'inv-1' } });
-    const res = new ServiceInvoicesResource(http as unknown as HttpClient);
+    http.get.mockResolvedValue({ status: 200, headers: {}, data });
+    return { http, res: new ServiceInvoicesResource(http as unknown as HttpClient) };
+  }
+  const envelope = (...serviceInvoices: unknown[]) => ({ serviceInvoices, page: 1 });
+
+  it('GETs the external/{id} path and returns the invoice from the envelope', async () => {
+    const { http, res } = lookup(
+      envelope({ id: 'inv-1', externalId: 'ext-9', flowStatus: 'WaitingDefineRpsNumber' })
+    );
 
     const inv = await res.retrieveByExternalId(companyId, 'ext-9');
     expect(http.get).toHaveBeenCalledWith(`/companies/${companyId}/serviceinvoices/external/ext-9`);
     expect(inv.id).toBe('inv-1');
+    expect(inv.flowStatus).toBe('WaitingDefineRpsNumber');
+  });
+
+  it('throws NotFoundError when the envelope is empty', async () => {
+    const { res } = lookup(envelope());
+
+    const error = await res.retrieveByExternalId(companyId, 'ext-9').catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NotFoundError);
+    expect((error as NotFoundError).details).toEqual({ companyId, externalId: 'ext-9' });
+  });
+
+  it('ignores an item with another externalId', async () => {
+    const { res } = lookup(envelope({ id: 'inv-x', externalId: 'ext-90' }));
+
+    await expect(res.retrieveByExternalId(companyId, 'ext-9')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('prefers an invoice that is not IssueFailed', async () => {
+    const { res } = lookup(
+      envelope(
+        { id: 'inv-failed', externalId: 'ext-9', flowStatus: 'IssueFailed' },
+        { id: 'inv-ok', externalId: 'ext-9', flowStatus: 'Issued' }
+      )
+    );
+
+    expect((await res.retrieveByExternalId(companyId, 'ext-9')).id).toBe('inv-ok');
+  });
+
+  it('returns an IssueFailed invoice when it is the only match', async () => {
+    const { res } = lookup(envelope({ id: 'inv-failed', externalId: 'ext-9', flowStatus: 'IssueFailed' }));
+
+    expect((await res.retrieveByExternalId(companyId, 'ext-9')).id).toBe('inv-failed');
+  });
+
+  it('reads a single invoice, the shape the OpenAPI declares', async () => {
+    const { res } = lookup({ id: 'inv-1', externalId: 'ext-9' });
+
+    expect((await res.retrieveByExternalId(companyId, 'ext-9')).id).toBe('inv-1');
+  });
+
+  it('throws NotFoundError on an empty body', async () => {
+    const { res } = lookup(undefined);
+
+    await expect(res.retrieveByExternalId(companyId, 'ext-9')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('encodes the external id into the path', async () => {
+    const { http, res } = lookup(envelope({ id: 'inv-1', externalId: 'pedido/42 #a' }));
+
+    expect((await res.retrieveByExternalId(companyId, 'pedido/42 #a')).id).toBe('inv-1');
+    expect(http.get).toHaveBeenCalledWith(
+      `/companies/${companyId}/serviceinvoices/external/pedido%2F42%20%23a`
+    );
   });
 });
 

@@ -32,7 +32,7 @@ import { withUnservedRouteNote } from '../utils/unserved-route.js';
  * idêntico ao de um path inventado no mesmo host. Confirmação independente: o
  * `404` vem **inclusive sem credencial**, enquanto uma rota servida no mesmo host
  * responde `401` sem credencial — o middleware de autenticação nem chega a rodar.
- * Noventa dias de log de gateway não têm um único `200`. Medido em 2026-09-02.
+ * Medido em 2026-09-02.
  *
  * Os métodos continuam emitindo a requisição: se a rota subir, o resultado passa
  * sem alteração.

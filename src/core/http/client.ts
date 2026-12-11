@@ -11,7 +11,8 @@ import {
   ConnectionError,
   TimeoutError,
   RateLimitError,
-  NfeError
+  NfeError,
+  markOutcomeUnknown
 } from '../errors/index.js';
 import { PACKAGE_NAME, VERSION } from '../../version.js';
 
@@ -24,6 +25,90 @@ declare const setTimeout: any;
 declare const clearTimeout: any;
 declare const Buffer: any;
 declare const process: any;
+
+// ============================================================================
+// Failure Phase (issue #62)
+// ============================================================================
+
+/**
+ * Fase em que a requisição falhou. Decide se ela pode sair de novo.
+ *
+ * - `local`: o SDK não conseguiu montar os headers ou o corpo. Nenhum pedido saiu.
+ * - `notOpened`: a conexão não abriu. Nada chegou ao servidor.
+ * - `maybeSent`: o pedido talvez tenha chegado ao servidor. Na dúvida, a falha fica aqui.
+ *
+ * Fica fora do tipo público: a classificação depende da forma do erro do `fetch`, que muda com a
+ * versão do Node. O sinal público é `NfeError.outcomeUnknown`.
+ *
+ * @internal
+ */
+export type FailurePhase = 'local' | 'notOpened' | 'maybeSent';
+
+/** Códigos que o Node põe na causa do erro do `fetch` quando a conexão não abriu. */
+const NOT_OPENED_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+
+/** Chamadas de sistema da abertura da conexão: resolver o nome e conectar. */
+const NOT_OPENED_SYSCALLS = new Set(['connect', 'getaddrinfo']);
+
+/** Métodos que repetem em qualquer falha. Os outros (`POST`, `PATCH`) repetem só em `notOpened`. */
+const IDEMPOTENT_METHODS = new Set(['GET', 'HEAD', 'PUT', 'DELETE']);
+
+/**
+ * A fase de cada erro de rede, guardada fora do erro. Um erro sem fase veio de uma resposta HTTP.
+ */
+const failurePhases = new WeakMap<object, FailurePhase>();
+
+function hasNotOpenedEvidence(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null) return false;
+  const { code, syscall } = value as { code?: unknown; syscall?: unknown };
+  return (
+    (typeof code === 'string' && NOT_OPENED_CODES.has(code)) ||
+    (typeof syscall === 'string' && NOT_OPENED_SYSCALLS.has(syscall))
+  );
+}
+
+/**
+ * Classifica a falha do `fetch` ou da leitura do corpo pela causa que o Node informa.
+ *
+ * `notOpened` só com evidência: um código ou uma chamada de sistema da abertura da conexão na causa
+ * do erro. Quando a causa agrupa uma falha por endereço (`AggregateError`), todas precisam trazer a
+ * evidência. Todo o resto é `maybeSent`: timeout do SDK (`AbortError`), socket fechado depois do
+ * envio (`UND_ERR_SOCKET`, `ECONNRESET`), corpo 2xx ilegível (`SyntaxError`) e causa sem código.
+ *
+ * Formas medidas em 2026-12-09 no Node 24.13.1: porta fechada dá `ECONNREFUSED` com `connect`, e a
+ * conexão que não completa dá `UND_ERR_CONNECT_TIMEOUT`. `tests/unit/http-retry-wire.test.ts`
+ * confere as formas com o `fetch` real.
+ *
+ * @internal
+ */
+export function classifyFetchFailure(error: unknown): Exclude<FailurePhase, 'local'> {
+  const cause = typeof error === 'object' && error !== null
+    ? (error as { cause?: unknown }).cause
+    : undefined;
+  if (typeof cause !== 'object' || cause === null) return 'maybeSent';
+
+  const items = (cause as { errors?: unknown }).errors;
+  if (cause instanceof AggregateError || Array.isArray(items)) {
+    const list: unknown[] = Array.isArray(items) ? items : [];
+    return list.length > 0 && list.every(hasNotOpenedEvidence) ? 'notOpened' : 'maybeSent';
+  }
+
+  return hasNotOpenedEvidence(cause) ? 'notOpened' : 'maybeSent';
+}
+
+function isIdempotentMethod(method: string): boolean {
+  return IDEMPOTENT_METHODS.has(method.toUpperCase());
+}
+
+/**
+ * `POST` ou `PATCH` que pode ter chegado ao servidor: resposta 5xx ou falha `maybeSent`. A falha
+ * `local`, a `notOpened` e as respostas 4xx, inclusive 429, não deixam dúvida.
+ */
+function isOutcomeUnknown(method: string, error: NfeError, phase: FailurePhase | undefined): boolean {
+  if (isIdempotentMethod(method)) return false;
+  if (phase === 'maybeSent') return true;
+  return phase === undefined && typeof error.status === 'number' && error.status >= 500;
+}
 
 // ============================================================================
 // HTTP Client Implementation
@@ -109,17 +194,18 @@ export class HttpClient {
         return response;
       } catch (error) {
         lastError = error as NfeError;
+        const phase = failurePhases.get(lastError);
 
-        // Don't retry on client errors (4xx) except rate limits
-        if (this.shouldNotRetry(lastError, attempt, maxRetries)) {
+        if (attempt >= maxRetries || !this.shouldRetry(method, lastError, phase)) {
+          if (isOutcomeUnknown(method, lastError, phase)) {
+            markOutcomeUnknown(lastError);
+          }
           throw lastError;
         }
 
         // Wait before retry (exponential backoff)
-        if (attempt < maxRetries) {
-          const delay = this.calculateRetryDelay(attempt, baseDelay);
-          await this.sleep(delay);
-        }
+        const delay = this.calculateRetryDelay(attempt, baseDelay);
+        await this.sleep(delay);
       }
     }
 
@@ -136,13 +222,24 @@ export class HttpClient {
     data?: unknown,
     customHeaders?: Record<string, string>
   ): Promise<HttpResponse<T>> {
+    // Montagem local, fora do try classificado: um erro aqui (por exemplo, um objeto circular no
+    // corpo) acontece antes de qualquer envio. Ele chega ao chamador na primeira tentativa, como
+    // ConnectionError, a mesma classe de até a 6.0.2. Até a 6.0.2, ele era repetido 3 vezes.
+    let headers: Record<string, string>;
+    let body: unknown;
+    try {
+      headers = this.buildHeaders(data, customHeaders);
+      body = this.buildBody(data);
+    } catch (error) {
+      const localError = new ConnectionError('Connection error', error);
+      failurePhases.set(localError, 'local');
+      throw localError;
+    }
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), this.config.timeout);
 
     try {
-      const headers = this.buildHeaders(data, customHeaders);
-      const body = this.buildBody(data);
-
       const response = await fetch(url, {
         method: method.toUpperCase(),
         headers,
@@ -162,14 +259,18 @@ export class HttpClient {
         throw error;
       }
 
+      // A fase sai daqui, onde a causa original do fetch ainda está à mão.
+      const phase = classifyFetchFailure(error);
+      let networkError: NfeError;
       if (error instanceof Error) {
-        if (error.name === 'AbortError') {
-          throw new TimeoutError(`Request timeout after ${this.config.timeout}ms`, error);
-        }
-        throw ErrorFactory.fromNetworkError(error);
+        networkError = error.name === 'AbortError'
+          ? new TimeoutError(`Request timeout after ${this.config.timeout}ms`, error)
+          : ErrorFactory.fromNetworkError(error);
+      } else {
+        networkError = new ConnectionError('Unknown network error', error);
       }
-
-      throw new ConnectionError('Unknown network error', error);
+      failurePhases.set(networkError, phase);
+      throw networkError;
     }
   }
 
@@ -401,9 +502,7 @@ export class HttpClient {
    * Nome e versão vêm de `src/version.ts`, gerado do `package.json` — NÃO fixar
    * literal aqui. Até 2026-09-02 esta função devolvia `@nfe-io/sdk@3.0.0`: nome de
    * pacote que não existe (o publicado é `nfe-io`) e versão três majors atrás.
-   * Nos 30 dias anteriores, 93.995 requisições chegaram ao gateway com esse valor,
-   * em 23 variantes de User-Agent e 5 majors de Node — e nenhuma informação sobre
-   * a versão do SDK. Era o único sinal de adoção que a plataforma tinha.
+   * Com esse valor, nenhuma requisição dizia qual versão do SDK a enviou.
    */
   private getUserAgent(): string {
     const nodeVersion = process.version;
@@ -424,24 +523,38 @@ export class HttpClient {
   // Retry Logic
   // --------------------------------------------------------------------------
 
-  private shouldNotRetry(error: NfeError, attempt: number, maxRetries: number): boolean {
-    // Don't retry if we've exhausted attempts
-    if (attempt >= maxRetries) {
-      return true;
+  /**
+   * Decide se a requisição pode sair de novo, pelo método e pela fase da falha (issue #62).
+   *
+   * - `GET`, `HEAD`, `PUT` e `DELETE` repetem como até a 6.0.2: em 429, em 5xx e em falha de rede,
+   *   inclusive o timeout.
+   * - `POST` e `PATCH` repetem só quando a conexão não abriu. Eles não são idempotentes, e a API não
+   *   deduplica a emissão: repetir depois de um timeout ou de um 5xx pode criar uma segunda nota.
+   * - Nenhum método repete uma resposta 4xx diferente de 429 nem uma falha local.
+   *
+   * `retryConfig` controla quantas vezes e quanto esperar. Ele não muda quais métodos repetem.
+   */
+  private shouldRetry(method: string, error: NfeError, phase: FailurePhase | undefined): boolean {
+    if (phase === 'local') {
+      return false;
+    }
+
+    if (!isIdempotentMethod(method)) {
+      return phase === 'notOpened';
     }
 
     // Always retry rate limits (with backoff)
     if (error instanceof RateLimitError) {
-      return false;
+      return true;
     }
 
     // Don't retry client errors (4xx) - these are permanent errors
     if (error.code && error.code >= 400 && error.code < 500) {
-      return true; // Don't retry any 4xx errors
+      return false;
     }
 
     // Retry server errors (5xx) and network errors
-    return false;
+    return true;
   }
 
   private calculateRetryDelay(attempt: number, baseDelay: number): number {

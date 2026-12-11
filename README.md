@@ -28,7 +28,7 @@
 - 🎯 **TypeScript Moderno** - Segurança de tipos completa com TypeScript 5.3+
 - 🚀 **Zero Dependências** - Usa API fetch nativa do Node.js (Node 22+)
 - ⚡ **Async/Await** - API limpa baseada em promises
-- 🔄 **Retry Automático** - Lógica de retry com exponential backoff integrada
+- 🔄 **Retry Automático** - Retry com exponential backoff em `GET`, `HEAD`, `PUT` e `DELETE`; `POST` e `PATCH` só repetem quando a conexão não abriu, para não emitir nota duplicada
 - 📦 **ESM & CommonJS** - Funciona com ambos os sistemas de módulos
 - 🧪 **Bem Testado** - Mais de 80 testes com 88% de cobertura
 - 📖 **JSDoc Completo** - Documentação completa da API
@@ -178,8 +178,8 @@ const notaFiscal = await nfe.serviceInvoices.createAndWait(empresaId, {
   description: 'Serviços de consultoria',
   servicesAmount: 1500.00,
 }, {
-  pollingInterval: 2000,  // Verificar a cada 2 segundos
-  maxWaitTime: 60000,     // Aguardar até 60 segundos
+  initialDelay: 2000,  // Primeira verificação depois de 2 segundos
+  timeout: 60000,      // Aguardar até 60 segundos
 });
 
 console.log(`✅ Nota fiscal emitida: ${notaFiscal.number}`);
@@ -188,13 +188,13 @@ console.log(`✅ Nota fiscal emitida: ${notaFiscal.number}`);
 const result = await nfe.serviceInvoices.create(empresaId, dadosNota);
 
 // Verificar se é síncrono (201) ou assíncrono (202)
-if ('id' in result) {
+if (result.status === 'immediate') {
   // Síncrono - nota emitida imediatamente
-  console.log('Nota emitida:', result.number);
+  console.log('Nota emitida:', result.invoice.number);
 } else {
   // Assíncrono - requer polling
-  console.log('Processando:', result.flowStatus);
-  // Use createAndWait() ou pollUntilComplete() em vez disso
+  const nota = await nfe.pollUntilComplete(result.response.location);
+  console.log('Nota emitida:', nota.number);
 }
 
 // Listar notas fiscais com filtros
@@ -233,8 +233,8 @@ fs.writeFileSync('nota.xml', xmlBuffer);
 // Criar múltiplas notas em lote (batch)
 const notasData = [/* ... array de dados de notas ... */];
 const notas = await nfe.serviceInvoices.createBatch(empresaId, notasData, {
-  waitForComplete: true,  // Aguardar todas completarem
-  maxConcurrent: 5,       // Processar 5 por vez
+  waitForCompletion: true,  // Aguardar todas completarem (padrão: false)
+  maxConcurrent: 5,         // Processar 5 por vez
 });
 
 console.log(`✅ ${notas.length} notas fiscais criadas em lote`);
@@ -847,7 +847,10 @@ try {
   } else if (erro instanceof NotFoundError) {
     console.error('Recurso não encontrado:', erro.message);
   } else if (erro instanceof RateLimitError) {
-    console.error('Limite de requisições excedido, tente novamente em:', erro.retryAfter);
+    console.error('Limite de requisições excedido:', erro.message);
+  } else if (erro instanceof NfeError && erro.outcomeUnknown) {
+    // O POST pode ter chegado à API: confira se a nota existe antes de reenviar
+    console.error('Resultado incerto:', erro.message);
   } else if (erro instanceof NfeError) {
     console.error('Erro da API:', erro.code, erro.message);
   } else {
@@ -855,6 +858,10 @@ try {
   }
 }
 ```
+
+O SDK não repete um `POST` ou `PATCH` que pode ter chegado à API. Nesse caso, o
+erro traz `outcomeUnknown: true`. Veja como conferir antes de reenviar em
+[Erros](./docs/errors.md#resultado-incerto-outcomeunknown).
 
 ## 🔄 Migração da v2
 
@@ -941,8 +948,8 @@ async function emitirNotaFiscal() {
       }
     }
   }, {
-    maxAttempts: 30,
-    intervalMs: 2000
+    timeout: 60000,     // Aguardar até 60 segundos
+    initialDelay: 2000  // Primeira verificação depois de 2 segundos
   });
   
   console.log(`✅ Nota fiscal emitida: ${notaFiscal.number}`);

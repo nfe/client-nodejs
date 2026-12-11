@@ -1,14 +1,27 @@
 /**
  * Tests for NfeClient.pollUntilComplete() method
  * Critical business logic for async invoice processing
+ *
+ * Até a 6.0.2, a função tinha dois defeitos que estes testes não pegavam:
+ * - a URL: o `Location` da emissão traz `/v1/…` e a base também termina em `/v1`, então o `fetch`
+ *   recebia `/v1/v1/…`. Os testes afirmavam o path entregue ao `get` do cliente interno, e não a URL
+ *   que sai. Os testes de URL abaixo observam o `fetch`;
+ * - os estados: a função comparava `status` com `'issued'` em minúsculas, e a API devolve `Issued`.
+ *   Uma nota pronta terminava em `PollingTimeoutError`. Agora o `flowStatus` terminal encerra a
+ *   consulta. Por isso as notas "em andamento" daqui trazem `flowStatus: 'WaitingSend'`:
+ *   `createMockInvoice()` usa `flowStatus: 'Issued'` por padrão.
  */
 
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { NfeClient } from '../../src/core/client.js';
 import type { HttpClient } from '../../src/core/http/client.js';
 import type { HttpResponse, ServiceInvoice } from '../../src/core/types.js';
-import { PollingTimeoutError } from '../../src/core/errors/index.js';
+import { InvoiceProcessingError, PollingTimeoutError } from '../../src/core/errors/index.js';
 import { TEST_API_KEY, createMockInvoice } from '../setup.js';
+
+/** Nota em processamento: `flowStatus` não terminal. */
+const pendingInvoiceOf = (overrides = {}) =>
+  createMockInvoice({ status: 'processing', flowStatus: 'WaitingSend', ...overrides });
 
 describe('NfeClient.pollUntilComplete()', () => {
   let client: NfeClient;
@@ -47,7 +60,7 @@ describe('NfeClient.pollUntilComplete()', () => {
     });
 
     it('should poll multiple times until resource completes', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       const completedInvoice = createMockInvoice({ status: 'issued' });
 
       const getSpy = vi.spyOn(mockHttpClient, 'get')
@@ -105,87 +118,192 @@ describe('NfeClient.pollUntilComplete()', () => {
     });
   });
 
-  describe('URL path extraction', () => {
-    it('should extract path from full URL', async () => {
-      const completedInvoice = createMockInvoice({ status: 'issued' });
-      const mockResponse: HttpResponse<ServiceInvoice> = {
-        data: completedInvoice,
+  /**
+   * Estados finais da NFS-e, com a grafia da API. Medido em 2026-12-09, só leitura, na listagem de
+   * NFS-e da conta de teste: `status` e `flowStatus` iguais a `Cancelled`.
+   */
+  describe('flowStatus terminal da NFS-e', () => {
+    it('Issued: devolve a nota nessa tentativa', async () => {
+      const issued = createMockInvoice({ status: 'Issued', flowStatus: 'Issued' });
+      const getSpy = vi.spyOn(mockHttpClient, 'get')
+        .mockResolvedValue({ data: issued, status: 200, headers: {} });
+
+      const result = await client.pollUntilComplete<ServiceInvoice>(
+        '/companies/test-id/serviceinvoices/test-invoice-id',
+        { maxAttempts: 5, intervalMs: 10 }
+      );
+
+      expect(result).toEqual(issued);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+    });
+
+    it('WaitingSend: espera intervalMs e consulta de novo', async () => {
+      const issued = createMockInvoice({ status: 'Issued', flowStatus: 'Issued' });
+      const getSpy = vi.spyOn(mockHttpClient, 'get')
+        .mockResolvedValueOnce({ data: pendingInvoiceOf({ status: 'Created' }), status: 200, headers: {} })
+        .mockResolvedValueOnce({ data: issued, status: 200, headers: {} });
+
+      const startTime = Date.now();
+      const result = await client.pollUntilComplete<ServiceInvoice>(
+        '/companies/test-id/serviceinvoices/test-invoice-id',
+        { maxAttempts: 5, intervalMs: 50 }
+      );
+
+      expect(result).toEqual(issued);
+      expect(getSpy).toHaveBeenCalledTimes(2);
+      expect(Date.now() - startTime).toBeGreaterThanOrEqual(40);
+    });
+
+    it('Cancelled: devolve a nota (Location de um cancelamento)', async () => {
+      const cancelled = createMockInvoice({ status: 'Cancelled', flowStatus: 'Cancelled' });
+      vi.spyOn(mockHttpClient, 'get')
+        .mockResolvedValueOnce({ data: pendingInvoiceOf({ flowStatus: 'WaitingSendCancel' }), status: 200, headers: {} })
+        .mockResolvedValueOnce({ data: cancelled, status: 200, headers: {} });
+
+      const result = await client.pollUntilComplete<ServiceInvoice>(
+        '/companies/test-id/serviceinvoices/test-invoice-id',
+        { maxAttempts: 5, intervalMs: 10 }
+      );
+
+      expect(result).toEqual(cancelled);
+    });
+
+    it.each(['IssueFailed', 'CancelFailed'])(
+      '%s: lança InvoiceProcessingError nessa tentativa, com os detalhes',
+      async flowStatus => {
+        const failed = createMockInvoice({
+          status: 'Error',
+          flowStatus,
+          flowMessage: 'Rejeitada pela prefeitura',
+        });
+        const getSpy = vi.spyOn(mockHttpClient, 'get')
+          .mockResolvedValue({ data: failed, status: 200, headers: {} });
+
+        const error = await client
+          .pollUntilComplete('/companies/test-id/serviceinvoices/test-invoice-id', {
+            maxAttempts: 5,
+            intervalMs: 10,
+          })
+          .catch(e => e);
+
+        expect(error).toBeInstanceOf(InvoiceProcessingError);
+        expect(error.message).toBe(`Invoice processing failed with status: ${flowStatus}`);
+        expect(error.details).toEqual({
+          flowStatus,
+          flowMessage: 'Rejeitada pela prefeitura',
+          invoice: failed,
+        });
+        expect(getSpy).toHaveBeenCalledTimes(1);
+      }
+    );
+  });
+
+  describe('URL que o fetch recebe', () => {
+    const originalFetch = global.fetch;
+    let fetchMock: ReturnType<typeof vi.fn>;
+
+    const issuedResponse = () =>
+      new Response(JSON.stringify(createMockInvoice({ status: 'Issued', flowStatus: 'Issued' })), {
         status: 200,
-        headers: {},
-      };
+        headers: { 'content-type': 'application/json' },
+      });
 
-      const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
+    beforeEach(() => {
+      fetchMock = vi.fn().mockImplementation(async () => issuedResponse());
+      global.fetch = fetchMock as any;
+    });
 
-      await client.pollUntilComplete<ServiceInvoice>(
+    afterEach(() => {
+      global.fetch = originalFetch;
+    });
+
+    const urls = () => fetchMock.mock.calls.map(call => String(call[0]));
+
+    it('URL absoluta da v1: sem /v1/v1', async () => {
+      // Até a 6.0.2, o fetch recebia https://api.nfe.io/v1/v1/companies/... (reprodução local de
+      // 2026-11-19, D8 da change add-v3-alphanumeric-cnpj).
+      await client.pollUntilComplete(
         'https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id'
       );
 
-      expect(getSpy).toHaveBeenCalledWith(
-        '/v1/companies/test-id/serviceinvoices/test-invoice-id'
-      );
+      expect(urls()).toEqual(['https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id']);
     });
 
-    it('should extract path with query parameters from full URL', async () => {
-      const completedInvoice = createMockInvoice({ status: 'issued' });
-      const mockResponse: HttpResponse<ServiceInvoice> = {
-        data: completedInvoice,
-        status: 200,
-        headers: {},
-      };
+    it('path devolvido pela emissão (response.location)', async () => {
+      await client.pollUntilComplete('/v1/companies/test-id/serviceinvoices/test-invoice-id');
 
-      const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
+      expect(urls()).toEqual(['https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id']);
+    });
 
-      await client.pollUntilComplete<ServiceInvoice>(
+    it('mantém a query', async () => {
+      await client.pollUntilComplete(
         'https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id?include=details'
       );
 
-      expect(getSpy).toHaveBeenCalledWith(
-        '/v1/companies/test-id/serviceinvoices/test-invoice-id?include=details'
-      );
+      expect(urls()).toEqual([
+        'https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id?include=details',
+      ]);
     });
 
-    it('should handle relative path starting with /', async () => {
-      const completedInvoice = createMockInvoice({ status: 'issued' });
-      const mockResponse: HttpResponse<ServiceInvoice> = {
-        data: completedInvoice,
-        status: 200,
-        headers: {},
-      };
+    it.each([
+      '/companies/test-id/serviceinvoices/test-invoice-id',
+      'companies/test-id/serviceinvoices/test-invoice-id',
+    ])('path sem versão (%s) vai para a baseUrl, como até a 6.0.2', async path => {
+      await client.pollUntilComplete(path);
 
-      const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
-
-      await client.pollUntilComplete<ServiceInvoice>(
-        '/companies/test-id/serviceinvoices/test-invoice-id'
-      );
-
-      expect(getSpy).toHaveBeenCalledWith(
-        '/companies/test-id/serviceinvoices/test-invoice-id'
-      );
+      expect(urls()).toEqual(['https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id']);
     });
 
-    it('should add leading slash to path without one', async () => {
-      const completedInvoice = createMockInvoice({ status: 'issued' });
-      const mockResponse: HttpResponse<ServiceInvoice> = {
-        data: completedInvoice,
-        status: 200,
-        headers: {},
-      };
+    it('outra versão no path vai para a raiz da API', async () => {
+      await client.pollUntilComplete('/v2/companies/test-id/serviceinvoices/test-invoice-id');
 
-      const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
+      expect(urls()).toEqual(['https://api.nfe.io/v2/companies/test-id/serviceinvoices/test-invoice-id']);
+    });
 
-      await client.pollUntilComplete<ServiceInvoice>(
-        'companies/test-id/serviceinvoices/test-invoice-id'
+    it('baseUrl com prefixo de path: a raiz mantém o prefixo', async () => {
+      const proxied = new NfeClient({
+        apiKey: TEST_API_KEY,
+        baseUrl: 'https://proxy.example.com/nfe/v1',
+      });
+
+      await proxied.pollUntilComplete('/v1/companies/test-id/serviceinvoices/test-invoice-id');
+
+      expect(urls()).toEqual([
+        'https://proxy.example.com/nfe/v1/companies/test-id/serviceinvoices/test-invoice-id',
+      ]);
+    });
+
+    it('Location com outro host: a consulta vai ao host da baseUrl', async () => {
+      await client.pollUntilComplete(
+        'https://outro.example.com/v1/companies/test-id/serviceinvoices/test-invoice-id'
       );
 
-      expect(getSpy).toHaveBeenCalledWith(
-        '/companies/test-id/serviceinvoices/test-invoice-id'
-      );
+      expect(urls()).toEqual(['https://api.nfe.io/v1/companies/test-id/serviceinvoices/test-invoice-id']);
+      expect(urls().map(url => new URL(url).hostname)).toEqual(['api.nfe.io']);
+    });
+
+    it('a consulta pela raiz leva a chave e o User-Agent do cliente principal', async () => {
+      await client.pollUntilComplete('/v1/companies/test-id/serviceinvoices/test-invoice-id');
+
+      const headers = fetchMock.mock.calls[0]![1].headers as Record<string, string>;
+      expect(headers['X-NFE-APIKEY']).toBe(TEST_API_KEY);
+      expect(headers['User-Agent']).toContain('nfe-io@');
+    });
+
+    it('updateConfig vale para a consulta seguinte pela raiz', async () => {
+      client.updateConfig({ baseUrl: 'https://proxy.example.com/nfe/v1' });
+
+      await client.pollUntilComplete('/v1/companies/test-id/serviceinvoices/test-invoice-id');
+
+      expect(urls()).toEqual([
+        'https://proxy.example.com/nfe/v1/companies/test-id/serviceinvoices/test-invoice-id',
+      ]);
     });
   });
 
   describe('timeout and error handling', () => {
     it('should throw PollingTimeoutError after maxAttempts', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       const mockResponse: HttpResponse<ServiceInvoice> = {
         data: pendingInvoice,
         status: 200,
@@ -203,7 +321,7 @@ describe('NfeClient.pollUntilComplete()', () => {
     });
 
     it('should include polling details in timeout error', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       vi.spyOn(mockHttpClient, 'get').mockResolvedValue({
         data: pendingInvoice,
         status: 200,
@@ -222,15 +340,17 @@ describe('NfeClient.pollUntilComplete()', () => {
       }
     });
 
+    // Critérios antigos: um recurso sem `flowStatus`. Até a 6.0.2, o `catch` da função engolia a
+    // falha detectada até a última tentativa (30 consultas no padrão); agora ela sai na hora.
     it('should throw error if resource processing failed', async () => {
-      const failedInvoice = createMockInvoice({ status: 'failed' });
+      const failedInvoice = createMockInvoice({ status: 'failed', flowStatus: undefined });
       const mockResponse: HttpResponse<ServiceInvoice> = {
         data: failedInvoice,
         status: 200,
         headers: {},
       };
 
-      vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
+      const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
 
       await expect(
         client.pollUntilComplete<ServiceInvoice>(
@@ -238,17 +358,18 @@ describe('NfeClient.pollUntilComplete()', () => {
           { intervalMs: 10 }
         )
       ).rejects.toThrow(PollingTimeoutError);
-    }, 10000);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+    });
 
     it('should throw error if resource has error status', async () => {
-      const errorInvoice = createMockInvoice({ status: 'error' });
+      const errorInvoice = createMockInvoice({ status: 'error', flowStatus: undefined });
       const mockResponse: HttpResponse<ServiceInvoice> = {
         data: errorInvoice,
         status: 200,
         headers: {},
       };
 
-      vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
+      const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
 
       await expect(
         client.pollUntilComplete<ServiceInvoice>(
@@ -256,7 +377,8 @@ describe('NfeClient.pollUntilComplete()', () => {
           { intervalMs: 10 }
         )
       ).rejects.toThrow(PollingTimeoutError);
-    }, 10000);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+    });
 
     it('should throw error if response contains error property', async () => {
       const errorResponse = {
@@ -269,7 +391,7 @@ describe('NfeClient.pollUntilComplete()', () => {
         headers: {},
       };
 
-      vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
+      const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue(mockResponse);
 
       await expect(
         client.pollUntilComplete(
@@ -277,10 +399,11 @@ describe('NfeClient.pollUntilComplete()', () => {
           { intervalMs: 10 }
         )
       ).rejects.toThrow(PollingTimeoutError);
-    }, 10000);
+      expect(getSpy).toHaveBeenCalledTimes(1);
+    });
 
     it('should continue polling on temporary network errors', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       const completedInvoice = createMockInvoice({ status: 'issued' });
 
       const getSpy = vi.spyOn(mockHttpClient, 'get')
@@ -329,7 +452,7 @@ describe('NfeClient.pollUntilComplete()', () => {
     });
 
     it('should respect custom maxAttempts', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       const getSpy = vi.spyOn(mockHttpClient, 'get').mockResolvedValue({
         data: pendingInvoice,
         status: 200,
@@ -347,7 +470,7 @@ describe('NfeClient.pollUntilComplete()', () => {
     });
 
     it('should wait specified intervalMs between polls', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       const completedInvoice = createMockInvoice({ status: 'issued' });
 
       vi.spyOn(mockHttpClient, 'get')
@@ -376,7 +499,7 @@ describe('NfeClient.pollUntilComplete()', () => {
     });
 
     it.skip('should poll at correct intervals with fake timers', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       const completedInvoice = createMockInvoice({ status: 'issued' });
 
       const getSpy = vi.spyOn(mockHttpClient, 'get')
@@ -406,7 +529,7 @@ describe('NfeClient.pollUntilComplete()', () => {
     });
 
     it('should timeout correctly with fake timers', async () => {
-      const pendingInvoice = createMockInvoice({ status: 'processing' });
+      const pendingInvoice = pendingInvoiceOf();
       vi.spyOn(mockHttpClient, 'get').mockResolvedValue({
         data: pendingInvoice,
         status: 200,

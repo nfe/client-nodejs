@@ -85,10 +85,12 @@ const invoice = await nfe.serviceInvoices.createAndWait(
 console.log(invoice.flowStatus); // 'Issued' (ou lança InvoiceProcessingError em 'IssueFailed')
 ```
 
-:::tip Idempotência em retentativas
-O SDK nunca refaz o POST sozinho. Em um timeout de rede, reinvoque `create`
-com o mesmo `externalId`/idempotency para o servidor deduplicar e não emitir
-documento fiscal duplicado.
+:::tip Timeout na emissão
+Desde a 6.0.3, o SDK não repete o POST de emissão quando o pedido pode ter
+chegado à API. O erro traz `outcomeUnknown: true`, e a nota pode ter sido
+criada. A API não deduplica a emissão: confira se a nota existe antes de
+reenviar. Mande um `externalId` em toda emissão para ter como consultar. Veja
+[Resultado incerto](./errors.md#resultado-incerto-outcomeunknown).
 :::
 
 ## Próximos passos

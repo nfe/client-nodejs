@@ -79,10 +79,15 @@ Creates a new NFE.io API client instance.
 
 | Property | Type | Default | Description |
 |----------|------|---------|-------------|
-| `maxRetries` | `number` | `3` | Maximum retry attempts |
-| `baseDelay` | `number` | `1000` | Initial delay in ms |
+| `maxRetries` | `number` | `3` | Maximum retry attempts (required when you pass `retryConfig`) |
+| `baseDelay` | `number` | `1000` | Initial delay in ms (required when you pass `retryConfig`) |
 | `maxDelay` | `number` | `30000` | Maximum delay in ms |
-| `retryableStatuses` | `number[]` | `[408, 429, 500, 502, 503]` | HTTP status codes to retry |
+| `backoffMultiplier` | `number` | `2` | Multiplier applied to the delay after each attempt |
+
+`retryConfig` sets how many times the SDK retries and how long it waits. It does not change which
+methods are retried: `GET`, `HEAD`, `PUT` and `DELETE` are retried on 429, 5xx and network failures;
+`POST` and `PATCH` are retried only when the connection did not open. See
+[Error Handling](#error-handling).
 
 **Examples:**
 
@@ -157,20 +162,25 @@ Poll a resource URL until it completes processing.
 
 **Parameters:**
 
-- `locationUrl` - URL or path to poll
+- `locationUrl` - URL or path to poll: the `Location` of a 202, as an absolute URL or a path. A
+  path that starts with a version (`/v1/…`) is resolved from the API root; a path without a
+  version, from `baseUrl`. The request always goes to the `baseUrl` host.
 - `options` - Polling configuration
   - `maxAttempts` (default: `30`) - Maximum polling attempts
   - `intervalMs` (default: `2000`) - Delay between attempts in ms
 
-**Returns:** Promise resolving to the completed resource
+**Returns:** Promise resolving to the resource when its `flowStatus` is `Issued` or `Cancelled`
+
+**Throws:** `InvoiceProcessingError` at once when `flowStatus` is `IssueFailed` or `CancelFailed`;
+`PollingTimeoutError` after `maxAttempts`
 
 **Example:**
 
 ```typescript
 const result = await nfe.serviceInvoices.create(companyId, data);
 
-if (result.status === 'pending') {
-  const invoice = await nfe.pollUntilComplete(result.location, {
+if (result.status === 'async') {
+  const invoice = await nfe.pollUntilComplete(result.response.location, {
     maxAttempts: 60,
     intervalMs: 3000
   });
@@ -227,9 +237,10 @@ Create a new service invoice. Returns either a completed invoice (201) or async 
 | `companyId` | `string` | Company ID issuing the invoice |
 | `data` | `ServiceInvoiceData` | Invoice data (see structure below) |
 
-**Returns:** `Promise<ServiceInvoiceCreateResult>` - Discriminated union:
-- **201 Created (Synchronous)**: Returns complete `ServiceInvoice` with `id`, `number`, `status`
-- **202 Accepted (Asynchronous)**: Returns `{ flowStatus, flowMessage?, location? }` for polling
+**Returns:** `Promise<CreateInvoiceResponse>` - Discriminated union on `status`:
+- **201 Created (Synchronous)**: `{ status: 'immediate', invoice }` - the complete invoice
+- **202 Accepted (Asynchronous)**: `{ status: 'async', response: { location, invoiceId } }` - pass
+  `response.location` to `pollUntilComplete`
 
 **Invoice Data Structure:**
 
@@ -293,19 +304,19 @@ const result = await nfe.serviceInvoices.create('company-id', {
 });
 
 // Check if synchronous (201) or asynchronous (202)
-if ('id' in result) {
+if (result.status === 'immediate') {
   // Synchronous - invoice issued immediately
-  console.log('Invoice issued:', result.number);
-  console.log('Status:', result.status);
+  console.log('Invoice issued:', result.invoice.number);
+  console.log('Status:', result.invoice.flowStatus);
 } else {
   // Asynchronous - needs polling
-  console.log('Processing:', result.flowStatus);
-  console.log('Poll URL:', result.location);
-  
+  console.log('Invoice ID:', result.response.invoiceId);
+  console.log('Poll path:', result.response.location);
+
   // Use pollUntilComplete or createAndWait instead
-  const invoice = await nfe.pollUntilComplete(result.location, {
+  const invoice = await nfe.pollUntilComplete(result.response.location, {
     intervalMs: 2000,
-    timeoutMs: 60000,
+    maxAttempts: 30,
   });
   console.log('Invoice issued:', invoice.number);
 }
@@ -363,7 +374,7 @@ try {
 
 ---
 
-##### `createAndWait(companyId: string, data: ServiceInvoiceData, options?: WaitOptions): Promise<ServiceInvoice>`
+##### `createAndWait(companyId: string, data: ServiceInvoiceData, options?: PollingOptions): Promise<ServiceInvoice>`
 
 **⭐ Recommended**: Create invoice with automatic polling for async processing. Simplifies async workflow.
 
@@ -373,16 +384,19 @@ try {
 |-----------|------|-------------|
 | `companyId` | `string` | Company ID |
 | `data` | `ServiceInvoiceData` | Invoice data |
-| `options` | `WaitOptions` | Polling configuration (optional) |
+| `options` | `PollingOptions` | Polling configuration (optional) |
 
-**Wait Options:**
+**Polling Options:**
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `pollingInterval` | `number` | `2000` | Delay between status checks (ms) |
-| `maxWaitTime` | `number` | `60000` | Maximum wait time (ms) |
+| `timeout` | `number` | `120000` | Total wait time (ms) |
+| `initialDelay` | `number` | `1000` | Delay before the first status check (ms) |
+| `maxDelay` | `number` | `10000` | Maximum delay between status checks (ms) |
+| `backoffFactor` | `number` | `1.5` | Multiplier applied to the delay after each check |
+| `onPoll` | `(attempt, flowStatus) => void` | - | Called after each status check |
 
-**Returns:** `Promise<ServiceInvoice>` - Completed invoice with `id`, `number`, `status: 'Issued'`
+**Returns:** `Promise<ServiceInvoice>` - Completed invoice with `id`, `number`, `flowStatus: 'Issued'`
 
 **Examples:**
 
@@ -400,18 +414,19 @@ const invoice = await nfe.serviceInvoices.createAndWait('company-id', {
 });
 
 console.log('Invoice issued:', invoice.number);
-console.log('Status:', invoice.status); // 'Issued'
+console.log('Status:', invoice.flowStatus); // 'Issued'
 
 // Example 2: Custom polling configuration
 const invoice = await nfe.serviceInvoices.createAndWait('company-id', data, {
-  pollingInterval: 3000,  // Check every 3 seconds
-  maxWaitTime: 120000,    // Wait up to 2 minutes
+  initialDelay: 3000,  // First check after 3 seconds
+  maxDelay: 10000,     // At most 10 seconds between checks
+  timeout: 120000,     // Wait up to 2 minutes
 });
 
 // Example 3: With error handling
 try {
   const invoice = await nfe.serviceInvoices.createAndWait('company-id', data, {
-    maxWaitTime: 60000,
+    timeout: 60000,
   });
   
   console.log('✅ Invoice issued successfully');
@@ -895,7 +910,7 @@ parseString(xmlString, (err, result) => {
 
 #### Advanced Operations
 
-##### `createBatch(companyId: string, invoicesData: ServiceInvoiceData[], options?: BatchOptions): Promise<ServiceInvoice[]>`
+##### `createBatch(companyId: string, invoicesData: ServiceInvoiceData[], options?: BatchOptions): Promise<Array<CreateInvoiceResponse | ServiceInvoice>>`
 
 Create multiple invoices concurrently with concurrency control.
 
@@ -911,12 +926,12 @@ Create multiple invoices concurrently with concurrency control.
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `waitForComplete` | `boolean` | `true` | Wait for all invoices to complete processing |
+| `waitForCompletion` | `boolean` | `false` | Wait for each invoice with `createAndWait()` (default polling options) |
 | `maxConcurrent` | `number` | `5` | Maximum concurrent requests |
-| `pollingInterval` | `number` | `2000` | Polling interval in ms (if waitForComplete=true) |
-| `maxWaitTime` | `number` | `60000` | Max wait time per invoice in ms |
 
-**Returns:** `Promise<ServiceInvoice[]>` - Array of created invoices
+**Returns:** `Promise<Array<CreateInvoiceResponse | ServiceInvoice>>` - With `waitForCompletion: true`,
+the completed invoices. Without it, each item is the `create()` result: the discriminated union on
+`status` (`'immediate'` or `'async'`).
 
 **Examples:**
 
@@ -943,29 +958,29 @@ const invoicesData = [
   },
 ];
 
-const invoices = await nfe.serviceInvoices.createBatch('company-id', invoicesData);
+const invoices = await nfe.serviceInvoices.createBatch('company-id', invoicesData, {
+  waitForCompletion: true, // Wait for each invoice to finish
+});
 
 console.log(`Created ${invoices.length} invoices`);
-invoices.forEach(inv => console.log(`- ${inv.number}: R$ ${inv.servicesAmount}`));
 
 // Example 2: Custom concurrency
 const invoices = await nfe.serviceInvoices.createBatch('company-id', invoicesData, {
-  maxConcurrent: 3,      // Process 3 at a time
-  waitForComplete: true, // Wait for all to finish
+  maxConcurrent: 3,        // Process 3 at a time
+  waitForCompletion: true, // Wait for all to finish
 });
 
-// Example 3: Batch without waiting (fire and forget)
+// Example 3: Batch without waiting (the default)
 const results = await nfe.serviceInvoices.createBatch('company-id', invoicesData, {
-  waitForComplete: false, // Don't wait for async processing
   maxConcurrent: 10,
 });
 
-// Results may contain async processing info (location, flowStatus)
+// Each item is the create() result: a discriminated union on `status`
 results.forEach(result => {
-  if ('id' in result) {
-    console.log(`Issued: ${result.id}`);
-  } else {
-    console.log(`Processing: ${result.location}`);
+  if (result.status === 'immediate') {
+    console.log(`Issued: ${result.invoice.id}`);
+  } else if (result.status === 'async') {
+    console.log(`Processing: ${result.response.invoiceId}`);
   }
 });
 
@@ -991,7 +1006,7 @@ console.log(`Creating ${invoicesData.length} invoices from CSV...`);
 
 const invoices = await nfe.serviceInvoices.createBatch('company-id', invoicesData, {
   maxConcurrent: 5,
-  waitForComplete: true,
+  waitForCompletion: true,
 });
 
 console.log(`✅ Created ${invoices.length} invoices`);
@@ -1012,7 +1027,7 @@ try {
 - Default concurrency (5) is safe for most APIs
 - Increase `maxConcurrent` carefully to avoid rate limiting
 - Large batches (>100 invoices) should be split into chunks
-- Use `waitForComplete: false` for background processing
+- Keep the default (`waitForCompletion: false`) for background processing
 
 ---
 
@@ -2060,7 +2075,7 @@ for (const event of result.events ?? []) {
 
 > ⚠️ **Deprecated — the platform does not serve these routes.** `/v1/consumerinvoices/coupon/{key}`
 > and `.xml` are declared in the OpenAPI spec but answer `404`, identical to an unknown path,
-> even without credentials (measured 2026-09-02); 90 days of gateway logs have no `200`. Both
+> even without credentials (measured 2026-09-02). Both
 > methods are marked `@deprecated`: they still send the request, and the `404` explains that the
 > route is not served. There is no replacement in the API today.
 
@@ -2744,10 +2759,10 @@ interface NfeConfig {
 }
 
 interface RetryConfig {
-  maxRetries?: number;
-  baseDelay?: number;
+  maxRetries: number;
+  baseDelay: number;
   maxDelay?: number;
-  retryableStatuses?: number[];
+  backoffMultiplier?: number;
 }
 
 interface PaginationOptions {
@@ -2911,12 +2926,32 @@ All NFE.io errors extend `NfeError` and include:
 
 ```typescript
 class NfeError extends Error {
-  type: ErrorType;
-  statusCode?: number;
-  details?: any;
-  requestId?: string;
+  readonly type: string;
+  readonly code?: number;            // HTTP status, when there is a response
+  readonly status?: number;          // same value as `code`
+  readonly details?: unknown;        // response body or original error
+  readonly outcomeUnknown?: boolean; // see below
 }
 ```
+
+### Retries and `outcomeUnknown`
+
+The SDK retries `GET`, `HEAD`, `PUT` and `DELETE` on 429, 5xx and network failures. It retries
+`POST` and `PATCH` only when the connection did not open: these methods create or change resources,
+and the API does not deduplicate an issuance. No method retries another 4xx response.
+
+When a `POST` or `PATCH` fails and the request may have reached the API (timeout, connection dropped
+after the request was sent, 5xx, 2xx with an unreadable body, or an NFS-e issuance accepted with 202
+and no `Location`), the error has `outcomeUnknown: true`. The document may exist. Check before you
+send again:
+
+- NFS-e: `nfe.serviceInvoices.retrieveByExternalId(companyId, externalId)` with the `externalId` you
+  sent. It returns the invoice and throws `NotFoundError` when no invoice has that `externalId`.
+  Send an `externalId` in every issuance.
+- NF-e and NFC-e: list with `q: 'serie:<serie> AND number:<number>'` (no quotes around the values)
+  when you sent the series and the number.
+
+In every other error, the field is absent. It does not change the error class.
 
 ## Advanced Usage
 
@@ -2929,10 +2964,14 @@ const nfe = new NfeClient({
     maxRetries: 5,
     baseDelay: 2000,
     maxDelay: 60000,
-    retryableStatuses: [408, 429, 500, 502, 503, 504]
+    backoffMultiplier: 2
   }
 });
 ```
+
+`retryConfig` sets how many times and how long to wait. It does not change which methods are
+retried: `POST` and `PATCH` are retried only when the connection did not open (see
+[Retries and `outcomeUnknown`](#retries-and-outcomeunknown)).
 
 ### Async Invoice Processing
 
@@ -2943,14 +2982,14 @@ NFE.io uses async processing for invoices (202 responses). The SDK provides two 
 ```typescript
 const result = await nfe.serviceInvoices.create(companyId, data);
 
-if (result.status === 'pending') {
-  const invoice = await nfe.pollUntilComplete(result.location, {
+if (result.status === 'async') {
+  const invoice = await nfe.pollUntilComplete(result.response.location, {
     maxAttempts: 60,
     intervalMs: 3000
   });
   console.log('Invoice issued:', invoice.number);
 } else {
-  console.log('Invoice issued immediately:', result.number);
+  console.log('Invoice issued immediately:', result.invoice.number);
 }
 ```
 
@@ -2958,8 +2997,8 @@ if (result.status === 'pending') {
 
 ```typescript
 const invoice = await nfe.serviceInvoices.createAndWait(companyId, data, {
-  maxAttempts: 30,
-  interval: 2000
+  timeout: 120000,
+  initialDelay: 2000
 });
 
 console.log('Invoice issued:', invoice.number);

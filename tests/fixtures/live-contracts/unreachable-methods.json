@@ -96,7 +96,6 @@
       },
       "variantesTestadas": ["/v1/consumerinvoices/{chave}", "/v2/consumerinvoices/coupon/{chave}", "/v2/consumerinvoices/{chave}", "/v1/taxcoupons/{chave}", "/v1/consumerinvoices/coupons/{chave}"],
       "todasAsVariantes": 404,
-      "logDeGateway": "90 dias sem um unico 200 em consumerinvoices/coupon",
       "conclusao": "Rota nao roteada. O 404 sem credencial e a prova: o middleware de autenticacao nem chega a rodar."
     },
     "municipalTaxes": {

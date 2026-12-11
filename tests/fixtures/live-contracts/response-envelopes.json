@@ -33,6 +33,6 @@
   "sdkAlreadyRightSpecWrong": [
     { "method": "legalPeople.list", "request": "GET /v1/companies/{companyId}/legalpeople", "wireEnvelope": "{ legalPeople: [...] }", "spec": "nf-servico-v1 declara um objeto unico, sem envelope" },
     { "method": "naturalPeople.retrieve", "request": "GET /v1/companies/{companyId}/naturalpeople/{id}", "wireEnvelope": "{ naturalPeople: {...} }", "spec": "nf-servico-v1 declara a entidade direta" },
-    { "method": "addresses.lookupByPostalCode", "request": "GET /v2/addresses/{postalCode}", "wireEnvelope": "{ address: {...} }", "spec": "consulta-endereco declara { addresses: [...] }; upstream nfe/docs#240" }
+    { "method": "addresses.lookupByPostalCode", "request": "GET /v2/addresses/{postalCode}", "wireEnvelope": "{ address: {...} }", "spec": "consulta-endereco declara { addresses: [...] }" }
   ]
 }

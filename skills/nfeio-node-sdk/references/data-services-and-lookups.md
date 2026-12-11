@@ -118,7 +118,7 @@ Queries CFe-SAT (Cupom Fiscal Eletronico) data from SEFAZ.
 
 > ⚠️ **Deprecated — the platform does not serve these routes.** `/v1/consumerinvoices/coupon/{key}`
 > and `.xml` answer `404` identical to an unknown path, even without credentials (measured
-> 2026-09-02); 90 days of gateway logs have no `200`. The methods still send the request and the
+> 2026-09-02). The methods still send the request and the
 > `404` explains it. Do not recommend them; the shapes below are kept for reference only.
 
 ### retrieve(accessKey): Promise<TaxCoupon> — deprecated, route not served
