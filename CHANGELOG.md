@@ -7,6 +7,124 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+## [6.0.3] - 2026-12-11
+
+> **O SDK deixa de repetir sozinho o `POST` e o `PATCH` (#62).** Até a 6.0.2, um timeout, uma
+> queda de conexão, um 429 ou um 5xx faziam o SDK reenviar o pedido. A API não deduplica a
+> emissão, então um reenvio podia emitir uma segunda nota. Agora `POST` e `PATCH` só repetem
+> quando a conexão não abriu. Quando o pedido pode ter chegado à API, o erro traz
+> `outcomeUnknown: true`.
+>
+> **O polling volta a funcionar.** `pollUntilComplete` consultava `/v1/v1/…` e não reconhecia uma
+> nota pronta.
+>
+> **`retrieveByExternalId` lê a resposta da API.** Ele devolvia a lista da API como se fosse a
+> nota e nunca lançava `NotFoundError`.
+>
+> Nada novo é exportado. A única mudança de tipo é aditiva: `NfeError` ganha `outcomeUnknown`.
+
+### Corrigido
+
+- **`POST` e `PATCH` repetiam o pedido em timeout, queda de conexão, 429 e 5xx (#62).** Com a
+  configuração padrão, um pedido sem resposta em 30 s saía até 4 vezes, e cada envio podia virar
+  uma nota. A regra era a mesma da v3.0.2 à v6.0.2. Agora a retentativa depende do método e da
+  fase da falha:
+
+  | Método | 429 | 5xx | Conexão não abriu | Pedido talvez enviado |
+  |---|---|---|---|---|
+  | `GET`, `HEAD`, `PUT`, `DELETE` | repete | repete | repete | repete |
+  | `POST`, `PATCH` | não repete | não repete | repete | não repete |
+
+  O SDK lê a fase na causa que o `fetch` informa. "Conexão não abriu" vale para conexão recusada,
+  conexão que não completou e nome de host não resolvido. Uma causa sem código conhecido conta
+  como "pedido talvez enviado". Um erro do próprio SDK ao montar o pedido sai na primeira
+  tentativa, em qualquer método. O `retryConfig` continua controlando quantas vezes o SDK repete
+  e quanto espera, mas não muda quais métodos repetem.
+
+  Medido em 2026-12-11, numa conta de teste: com um timeout curto, o SDK mandou 1 `POST` e lançou
+  `TimeoutError` com `outcomeUnknown: true`. A nota foi criada e emitida mesmo assim. A 6.0.2
+  teria reenviado esse `POST`.
+- **Resposta 2xx com corpo ilegível repetia o `POST`.** O erro continua `ConnectionError`. Num
+  `POST` ou `PATCH`, ele sai na primeira tentativa, com `outcomeUnknown: true`.
+- **`pollUntilComplete` consultava a URL errada.** O path do `Location` já traz `/v1`, e a base
+  também termina em `/v1`: a consulta ia para `https://api.nfe.io/v1/v1/…`. Agora o `Location`
+  com versão é resolvido pela raiz da API, e o sem versão, pela `baseUrl`. Uma URL absoluta vira
+  path e query. Nenhuma consulta sai para outro host.
+- **`pollUntilComplete` não reconhecia a nota pronta.** Ele comparava `status` com `'issued'`, em
+  minúsculas, e a API devolve `'Issued'`. Mesmo com a URL certa, terminava em
+  `PollingTimeoutError`. Agora ele lê o `flowStatus`: `Issued` e `Cancelled` devolvem o recurso;
+  `IssueFailed` e `CancelFailed` lançam `InvoiceProcessingError` na hora. Os critérios antigos
+  continuam valendo.
+- **`serviceInvoices.retrieveByExternalId` devolvia a lista da API como se fosse a nota.** A API
+  responde `{ serviceInvoices: [...], page }`, e `200` com a lista vazia quando nenhuma nota tem o
+  `externalId`. A OpenAPI declara uma nota só. O método seguia a OpenAPI: devolvia a lista, sem
+  `id` nem `flowStatus` no topo, e nunca lançava `NotFoundError`. Quem conferia uma emissão por
+  ele concluía que a nota existia. Agora ele devolve a nota com o mesmo `externalId` e lança
+  `NotFoundError` quando nenhuma nota o tem. Com mais de uma nota, ele devolve a primeira que não
+  está em `IssueFailed`. O `externalId` vai codificado no path.
+
+### Mudança de comportamento
+
+- **`POST` e `PATCH` não repetem mais em 429, 5xx, timeout e queda de conexão depois do envio.**
+  Vale para todo método que usa esses verbos: emissão, inutilização, cálculo de impostos,
+  cadastros e webhooks. O primeiro erro chega a você, com a mesma classe de antes. O que fazer: se o erro traz `outcomeUnknown: true`, confira se o documento existe antes
+  de reenviar. Na NFS-e, mande um `externalId` em toda emissão e consulte por
+  `retrieveByExternalId`. Na NF-e e na NFC-e, consulte a listagem pela série e pelo número que
+  você mandou. Veja [Erros](docs/errors.md).
+- **`pollUntilComplete` termina no primeiro estado final.** `IssueFailed` e `CancelFailed` lançam
+  `InvoiceProcessingError` na primeira consulta que os vê, em vez de esperar o fim das tentativas.
+- **`retrieveByExternalId` devolve a nota, e não a lista da API.** Quem lia `serviceInvoices` do
+  retorno, para contornar o defeito, passa a ler a nota direto e a tratar `NotFoundError`.
+
+### Adicionado
+
+- **`NfeError.outcomeUnknown`** (`boolean`, opcional). Vale `true` quando um `POST` ou `PATCH`
+  falha e o pedido pode ter chegado à API: timeout, conexão que caiu depois do envio, resposta 5xx,
+  resposta 2xx com corpo ilegível e emissão de NFS-e (inclusive RTC) aceita com `202` sem o header
+  `Location`. Nos outros erros, o campo fica ausente. Ele aparece também no `toJSON()` e não muda
+  a classe, a mensagem, o `code` nem o `status` do erro.
+
+### Documentação
+
+- **`docs/errors.md`** traz a tabela de retentativa por método e por fase, o significado de
+  `outcomeUnknown` e como conferir cada documento antes de reenviar. Ela também diz que, sem
+  `externalId` na NFS-e ou sem série e número na NF-e e na NFC-e, não há chave para conferir.
+- **Versões anteriores à 6.0.3.** A página de erros mostra um cliente só para emissão, sem
+  retentativa, com `retryConfig: { maxRetries: 0, baseDelay: 1000 }`. A mitigação publicada na #62,
+  `{ maxRetries: 0 }`, não compila: `baseDelay` é obrigatório em `RetryConfig` (TS2741). A página
+  também avisa que, até a 6.0.2, `retrieveByExternalId` devolve a lista da API.
+- **Campos e opções que não existem saíram** do README, de `docs/` e da skill:
+  - na retentativa, `retryableStatuses` e `retryAfter`;
+  - no polling, `timeoutMs`, `result.location` e `result.status === 'pending'`;
+  - nas opções de `createAndWait` e `createBatch`, `pollingInterval`, `maxWaitTime`,
+    `waitForComplete`, `maxAttempts` e `interval`.
+
+  Os exemplos passaram à união discriminada do `create` e às opções reais: `timeout`,
+  `initialDelay`, `maxDelay`, `backoffFactor` e `onPoll` em `createAndWait`; `waitForCompletion`
+  em `createBatch`. `tests/unit/docs-drift.test.ts` falha se um desses nomes voltar.
+- **`docs/getting-started.md`** prometia que o SDK nunca refazia o `POST` e mandava reenviar "com
+  a mesma chave". O SDK não envia chave de idempotência, e a API não deduplica a emissão. A dica
+  agora aponta para a página de erros.
+- **`RateLimitError`** não traz informação de retentativa. A página de erros dizia que trazia.
+- **JSDoc.** Os exemplos de `pollUntilComplete` e `createAndWait` em `NfeClient` e no comentário
+  do pacote usam a forma real. O comentário do pacote passa a dizer Node.js 22+ e `'development'`.
+- **Skill publicada (`skills/nfeio-node-sdk/`).** A skill traz a regra por método, um pitfall
+  sobre `POST` e `outcomeUnknown`, o exemplo real de `pollUntilComplete` e o que
+  `retrieveByExternalId` devolve em cada versão.
+
+### Manutenção
+
+- **Testes da retentativa.** Uma suíte sobe um servidor HTTP local e conta os pedidos que chegam
+  (timeout, 503, 429, socket fechado, 2xx ilegível e porta fechada). Outra cobre a tabela por
+  método e fase com `fetch` simulado. O teste de `PATCH` com 503 passou a exigir 1 envio só.
+- **Testes de polling** afirmam a URL que o `fetch` recebe. Os dois testes de polling da
+  integração passam a executar de fato o ramo assíncrono: até a 6.0.2, eles nunca entravam nele,
+  e o defeito `/v1/v1` passou sem aviso.
+- **Publicação por trusted publishing (OIDC).** O `publish.yml` não passa mais o token do npm aos
+  passos de publicação, confere a versão mínima do npm CLI e não usa cache de dependências.
+- **Texto público.** Comentários, documentação, a skill, fixtures e entradas antigas deste
+  CHANGELOG deixaram de trazer dados internos de uso e referências a repositórios internos.
+
 ## [6.0.2] - 2026-11-18
 
 > **CNPJ alfanumérico (IN RFB 2.229/2024), primeira parte: o SDK para de recusar no cliente o que
@@ -1464,7 +1582,8 @@ SDK JavaScript legado com API baseada em callbacks.
 
 ## Links
 
-[Não lançado]: https://github.com/nfe/client-nodejs/compare/v6.0.2...HEAD
+[Não lançado]: https://github.com/nfe/client-nodejs/compare/v6.0.3...HEAD
+[6.0.3]: https://github.com/nfe/client-nodejs/compare/v6.0.2...v6.0.3
 [6.0.2]: https://github.com/nfe/client-nodejs/compare/v6.0.1...v6.0.2
 [6.0.1]: https://github.com/nfe/client-nodejs/compare/v6.0.0...v6.0.1
 [6.0.0]: https://github.com/nfe/client-nodejs/compare/v5.2.0...v6.0.0
