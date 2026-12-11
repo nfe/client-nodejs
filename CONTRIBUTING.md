@@ -177,7 +177,7 @@ export class MyNfeWrapper {
 
 Extensões mantidas pela equipe NFE.io:
 
-### [@nfe-io/mcp-server](https://github.com/nfe/mcp-server)
+### @nfe-io/mcp-server
 **MCP Server para integração com LLMs**
 
 ```typescript

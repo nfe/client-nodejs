@@ -2075,7 +2075,7 @@ for (const event of result.events ?? []) {
 
 > ⚠️ **Deprecated — the platform does not serve these routes.** `/v1/consumerinvoices/coupon/{key}`
 > and `.xml` are declared in the OpenAPI spec but answer `404`, identical to an unknown path,
-> even without credentials (measured 2026-09-02); 90 days of gateway logs have no `200`. Both
+> even without credentials (measured 2026-09-02). Both
 > methods are marked `@deprecated`: they still send the request, and the `404` explains that the
 > route is not served. There is no replacement in the API today.
 

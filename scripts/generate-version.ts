@@ -11,9 +11,8 @@
  * divergência — a geração é a conveniência, o teste é a garantia.
  *
  * Contexto: até 2026-09-02 o User-Agent trazia `@nfe-io/sdk@3.0.0` fixo no código
- * — nome de pacote inexistente e versão três majors atrás. 93.995 requisições nos
- * 30 dias anteriores chegaram ao gateway assim, sem um único sinal de qual versão
- * estava em campo.
+ * — nome de pacote inexistente e versão três majors atrás. Toda requisição saía
+ * assim, sem sinal de qual versão estava instalada.
  */
 
 import { readFile, writeFile } from 'node:fs/promises';

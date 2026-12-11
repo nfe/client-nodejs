@@ -143,10 +143,7 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
   `401` sem credencial, e `200` com ela nos dois métodos de leitura sondados
   (`getProductInvoiceDetails` e `getJson`). A spec local `consulta-nfe-distribuicao-v1.yaml` ainda
   diz singular; a spec atualizada da plataforma já traz o plural. Cinco testes unitários
-  afirmavam o path errado e foram corrigidos junto.
-
-  O bug era latente. Em 30 dias de log de gateway (2026-09-14 a 10-14), o plural teve 28.543
-  respostas `200` e o singular, 9 respostas `404`, nenhuma com User-Agent do SDK. Evidência em
+  afirmavam o path errado e foram corrigidos junto. Evidência em
   `inbound-distribution-routes.json`.
 
 - **`municipalTaxes`, `stateTaxes` e `notifications` devolviam o envelope no lugar da
@@ -289,16 +286,9 @@ reescrita.
 - **Toda requisição do SDK mentia sobre quem era.** `src/core/http/client.ts` fixava
   `packageVersion = '3.0.0'` com um `// TODO: Read from package.json`, e o User-Agent saía
   como `@nfe-io/sdk@3.0.0` — nome de pacote que **não existe** (o publicado é `nfe-io`) e
-  versão três majors atrás. Medido nos logs de gateway, 30 dias:
-
-  ```
-  93.995 requisições | 23 variantes de User-Agent | 5 majors de Node
-                     | 1 única versão de SDK reportada
-  ```
-
-  As 23 variantes diferem só no Node e na plataforma. O User-Agent é o único sinal de
-  adoção que a plataforma tem, e não trazia informação nenhuma sobre a versão. A partir
-  desta release dá para medir quem migrou.
+  versão três majors atrás. Toda requisição anunciava essa mesma versão, qualquer que fosse a
+  instalada, então o User-Agent não trazia informação nenhuma sobre a versão. A partir desta
+  release, ele traz a versão instalada.
 
   O valor também divergia em quatro lugares: `3.0.0` no User-Agent, `5.1.0` em
   `PACKAGE_VERSION` e em `VERSION`, `5.2.0` no `package.json`. E `PACKAGE_NAME` — constante
@@ -416,8 +406,7 @@ produção: `municipalTaxes.getSeries()`, `municipalTaxes.updatePrefecture()`,
 A distinção foi feita comparando com um path inventado no mesmo host — `404` de corpo
 vazio, sem `content-type`, byte a byte igual — e confirmada de forma independente: rota
 servida responde `401` **sem credencial**; estas respondem `404` sem credencial, ou seja, o
-middleware de autenticação nem chega a rodar. Noventa dias de log de gateway não têm um
-único `200` em `consumerinvoices/coupon`.
+middleware de autenticação nem chega a rodar.
 
 Os métodos continuam emitindo a requisição — só o `404` passa a explicar que a rota não é
 servida, preservando a classe do erro. Se a rota subir, o `200` passa intacto.

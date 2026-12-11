@@ -8,10 +8,9 @@
  *   src/core/client.ts        VERSION = '5.1.0'
  *   package.json              nfe-io@5.2.0          ← o único verdadeiro
  *
- * Nos 30 dias anteriores, 93.995 requisições chegaram ao gateway anunciando
- * `@nfe-io/sdk@3.0.0` — nome de pacote inexistente e versão três majors atrás, em
- * 23 variantes de User-Agent e 5 majors de Node. O User-Agent é o único sinal de
- * adoção que a plataforma tem, e ele estava cego.
+ * Toda requisição anunciava `@nfe-io/sdk@3.0.0` — nome de pacote inexistente e
+ * versão três majors atrás —, qualquer que fosse a versão instalada. O User-Agent
+ * não dizia qual versão estava em uso.
  *
  * `src/version.ts` é gerado do `package.json` por `scripts/generate-version.ts`.
  * A geração é a conveniência; ESTE TESTE é a garantia — quem esquecer de rodá-la
