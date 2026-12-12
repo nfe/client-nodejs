@@ -7,6 +7,23 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+### Segurança
+
+- **Fechados os 26 alertas do Dependabot** (1 crítico, 11 altos, 13 médios, 1 baixo). Todos
+  estavam em dependências de desenvolvimento. Nenhum chega a quem instala o `nfe-io`: o pacote
+  não tem dependências de execução, e o código publicado não muda. O `npm audit` volta a 0.
+- **`vitest`, `@vitest/coverage-v8` e `@vitest/ui` sobem para a 4.1.12**, que corrige o Vitest e
+  o `@vitest/mocker`.
+- **ESLint 8 → 10.** O ESLint 8 está sem suporte desde outubro de 2024 e usava o `glob` 7, que
+  não tem correção antes da 14.0.6. A configuração passa para o formato flat (`eslint.config.js`
+  no lugar de `.eslintrc.cjs`), com as mesmas regras: o lint dá o mesmo resultado de antes.
+  `@typescript-eslint/*` sobem para a 8.74, que usa o `minimatch` 11.
+- **Sai o `typedoc`, com o script `docs`.** Nenhuma versão do `typedoc` usa um `minimatch`
+  corrigido, e nenhum fluxo rodava o script.
+- **Sai o `rimraf`.** O script `clean` usa o `fs.rmSync` do Node.
+- `vite`, `cross-spawn`, `js-yaml`, `brace-expansion`, `postcss`, `source-map-js` e `nanoid` vêm
+  corrigidos pelo lockfile, dentro das faixas de versão que já existiam.
+
 ## [6.0.3] - 2026-12-11
 
 > **O SDK deixa de repetir sozinho o `POST` e o `PATCH` (#62).** Até a 6.0.2, um timeout, uma
