@@ -46,6 +46,23 @@ fallback para `apiKey`). Os demais usam `apiKey`. Veja
 [Roteamento multi-host / multi-chave](./multi-host-routing.md).
 :::
 
+:::note Chave de API v2 (`brs_` e `brg_`)
+A chave v2 vai no mesmo lugar da chave v1. O SDK envia a chave no cabeçalho
+`X-NFE-APIKEY`, que serve para as duas.
+
+Crie a chave para **uma assinatura só** (prefixo `brs_`). A chave `brg_`, criada
+para a conta inteira ou para mais de uma assinatura, não alcança as rotas do SDK:
+a API responde 403 `token.resource_out_of_scope` nas rotas de notas e 404
+`token.subscription_unresolved` nos webhooks da conta.
+
+Marque as permissões das operações que você usa. Ler empresas com `nfe.companies`
+exige **Consultar emitente** (`taxpayer:read`): sem ela, a API responde 403
+`token.permission_not_granted`. A leitura do certificado digital não está
+disponível para a chave v2.
+
+Veja [Criar uma chave de API](https://nfe.io/docs/documentacao/nossa-plataforma/chaves-de-api/criar-chave-de-api/).
+:::
+
 ## A partir do ambiente
 
 ```typescript
