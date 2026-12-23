@@ -26,7 +26,7 @@ module.exports = BaseResource.extend({
 - **Webhooks** - Basic CRUD for webhook management
 
 ### HTTP & Error Handling
-- **Authentication**: Basic Auth with API key (`'Basic ' + new Buffer(key)`)
+- **Authentication**: `Authorization` header with the API key, no prefix
 - **Async**: Promise-based via `when` library (not native promises)
 - **Status Codes**: Special handling for 201/202 (async invoice processing), 401 (auth errors)
 - **Error Hierarchy**: `lib/Error.js` with specific types (AuthenticationError, BadRequestError, etc.)
@@ -77,7 +77,7 @@ npm run test            # MUST pass before commit
 
 ### Understanding API Patterns
 1. **Service Invoice Flow**: Create → 202 + location → Poll until complete
-2. **Authentication**: All requests use Basic Auth header with API key
+2. **Authentication**: All requests send the API key in the `Authorization` header, with no prefix
 3. **Scoping**: Most resources are company-scoped (require company_id)
 4. **File Downloads**: PDF/XML downloads via specific endpoints with Accept headers
 

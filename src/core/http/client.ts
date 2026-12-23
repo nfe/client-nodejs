@@ -460,7 +460,7 @@ export class HttpClient {
 
   private buildHeaders(data?: unknown, customHeaders?: Record<string, string>): Record<string, string> {
     const headers: Record<string, string> = {
-      'X-NFE-APIKEY': this.config.apiKey,
+      Authorization: this.config.apiKey,
       'Accept': 'application/json',
       'User-Agent': this.getUserAgent(),
     };
@@ -470,9 +470,17 @@ export class HttpClient {
       headers['Content-Type'] = 'application/json';
     }
 
-    // Merge custom headers (allowing override of defaults)
+    // Merge custom headers (allowing override of defaults). Header names are case-insensitive
+    // on the wire, so drop any default stored under another casing before assigning the
+    // override. Otherwise `authorization` and `Authorization` would be joined into one value.
     if (customHeaders) {
-      Object.assign(headers, customHeaders);
+      for (const [name, value] of Object.entries(customHeaders)) {
+        const lower = name.toLowerCase();
+        for (const existing of Object.keys(headers)) {
+          if (existing.toLowerCase() === lower) delete headers[existing];
+        }
+        headers[name] = value;
+      }
     }
 
     return headers;

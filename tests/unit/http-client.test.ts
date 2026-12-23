@@ -258,8 +258,7 @@ describe('HttpClient', () => {
   });
 
   describe('Authentication', () => {
-it.skip('should include Basic Auth header', async () => {
-      // TODO: Fix mock to properly access Headers object
+    it('should send the API key in Authorization, without prefix and without X-NFE-APIKEY', async () => {
       fetchMock.mockResolvedValue({
         ok: true,
         status: 200,
@@ -269,13 +268,30 @@ it.skip('should include Basic Auth header', async () => {
 
       await httpClient.get('/test');
 
-      const fetchCall = fetchMock.mock.calls[0];
-      const requestInit = fetchCall[1] as RequestInit;
-      const headers = requestInit.headers as Headers;
+      const requestInit = fetchMock.mock.calls[0]![1] as RequestInit;
+      const headers = requestInit.headers as Record<string, string>;
 
-      // Get Authorization header (Headers is a Map-like object)
-      const authHeader = headers?.get?.('Authorization') || (headers as any)?.['Authorization'];
-      expect(authHeader).toBe(TEST_API_KEY);
+      expect(headers['Authorization']).toBe(TEST_API_KEY);
+      expect(headers['X-NFE-APIKEY']).toBeUndefined();
+    });
+
+    it('should keep a single Authorization value when a resource overrides it in lowercase', async () => {
+      fetchMock.mockResolvedValue({
+        ok: true,
+        status: 200,
+        headers: createMockHeaders([['content-type', 'application/json']]),
+        json: async () => ({}),
+      });
+
+      await httpClient.get('/test', undefined, { authorization: 'Bearer resource-token' });
+
+      const requestInit = fetchMock.mock.calls[0]![1] as RequestInit;
+      const headers = requestInit.headers as Record<string, string>;
+      const authKeys = Object.keys(headers).filter(k => k.toLowerCase() === 'authorization');
+
+      expect(authKeys).toHaveLength(1);
+      expect(headers[authKeys[0]!]).toBe('Bearer resource-token');
+      expect(Object.values(headers)).not.toContain(TEST_API_KEY);
     });
 
     it('should throw AuthenticationError on 401', async () => {
