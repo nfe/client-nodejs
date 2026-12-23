@@ -44,7 +44,7 @@ afterEach(async () => {
 });
 
 describe('redirect para outra origem, com o fetch real', () => {
-  it('downloadPdf devolve os bytes do destino, e o destino não recebe a chave', async () => {
+  it.each(['downloadPdf', 'downloadXml'] as const)('%s devolve os bytes do destino, e o destino não recebe a chave', async (method) => {
     const pdf = Buffer.from('%PDF-1.4 conteudo-do-destino');
     const files = await listen(() => ({
       status: 200,
@@ -63,7 +63,7 @@ describe('redirect para outra origem, com o fetch real', () => {
         maxDelay: 20,
       })
     );
-    const bytes = await new ServiceInvoicesResource(http).downloadPdf('company-1', 'invoice-1');
+    const bytes = await new ServiceInvoicesResource(http)[method]('company-1', 'invoice-1');
 
     // O pedido à API leva a chave.
     expect(api.received).toHaveLength(1);
