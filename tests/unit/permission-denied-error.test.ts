@@ -199,7 +199,7 @@ describe('PermissionDeniedError (issue #66)', () => {
 
     it('403 de HEAD, sem corpo e sem content-type', async () => {
       fetchMock.mockResolvedValue(response(403, undefined, ''));
-      const error = await failure(() => http.request('/companies/x', { method: 'HEAD' }));
+      const error = await failure(() => http.head('/companies/x'));
       expect(error).toBeInstanceOf(PermissionDeniedError);
       expect(error.status).toBe(403);
       expect(error.message).toBe('Access forbidden');
@@ -228,7 +228,7 @@ describe('PermissionDeniedError (issue #66)', () => {
 
     it('422 sem corpo (HEAD) mantém o status 422', async () => {
       fetchMock.mockResolvedValue(response(422, undefined, ''));
-      const error = await failure(() => http.request('/x', { method: 'HEAD' }));
+      const error = await failure(() => http.head('/x'));
       expect(error).toBeInstanceOf(ValidationError);
       expect(error.status).toBe(422);
     });

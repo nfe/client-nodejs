@@ -21,17 +21,25 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
   - Os cabeçalhos que um recurso passa por pedido agora se mesclam sem diferenciar maiúsculas de
     minúsculas. Um `authorization` em minúsculas substitui o valor padrão. Antes, os dois valores
     iam juntos no mesmo cabeçalho.
-**O 403 da API vira `PermissionDeniedError` (#66).** Até a 6.0.3, o
-403 chegava como `ValidationError` com `status` 400. Agora ele chega como
-`PermissionDeniedError`, com `status` 403. Os outros 4xx sem classe própria, como o 422,
-continuam `ValidationError`, mas com o `status` real da resposta.
-
-**Quem pode notar:** código que trata o 403 com `instanceof ValidationError` ou
-`isValidationError`, ou que compara `error.status === 400` (ou `code`, `statusCode`) para
-reconhecer o 403 ou o 422. **O que fazer:** teste `isPermissionDeniedError(error)` antes de
-`isValidationError(error)`, e compare `status` com 403 e 422 onde fizer sentido. A
-`PermissionDeniedError` herda de `NfeError`, e não de `ValidationError`. O retry não muda:
-nenhum 4xx é repetido, exceto o 429.
+- **O 403 da API vira `PermissionDeniedError` (#66).** Até a 6.0.3, o 403 chegava como
+  `ValidationError` com `status` 400. Agora ele chega como `PermissionDeniedError`, com `status`
+  403. Os outros 4xx sem classe própria, como o 422, continuam `ValidationError`, mas com o
+  `status` real da resposta. O retry não muda: nenhum 4xx é repetido, exceto o 429.
+  - **Quem pode notar:** código que trata o 403 com `instanceof ValidationError` ou
+    `isValidationError`; código que compara `error.status` (ou `code`, `statusCode`) com 400 para
+    reconhecer o 403 ou o 422.
+  - **O que fazer:** teste `isPermissionDeniedError(error)` antes de `isValidationError(error)` e
+    compare `status` com 403 e 422 onde fizer sentido. `PermissionDeniedError` herda de
+    `NfeError`, e não de `ValidationError`.
+- **O corpo `application/problem+json` passa a ser lido como JSON, em qualquer status de erro
+  (#66).** Antes, `details` era o texto do corpo e a `message` era o JSON cru. Agora `details` é
+  o objeto, e a `message` usa o `detail` ou, sem ele, o `title`.
+  - **Quem pode notar:** código que faz `JSON.parse(error.message)`, que lê `error.details` ou
+    `error.raw` como string, ou que compara a `message` com o JSON cru.
+  - **O que fazer:** leia os campos direto de `error.details` (por exemplo, `details.reason`). No
+    403, use as propriedades `reason`, `detail` e `missingPermission` do erro.
+- Um corpo vazio ou inválido, mesmo declarado como JSON, não apaga mais a mensagem: o erro usa o
+  texto cru, ou a mensagem padrão do status quando não há corpo.
 
 ### Corrigido
 
@@ -41,9 +49,9 @@ nenhum 4xx é repetido, exceto o 429.
   (por exemplo, `missingPermission.key === 'taxpayer:read'`). A `message` usa o `detail` ou o
   `title`, e não mais o JSON cru. Um `HEAD` sem corpo, como `companies.exists`, dá
   `PermissionDeniedError` com `status` 403 e `message` `Access forbidden`.
-- **O cliente HTTP lê o corpo de erro `application/problem+json` como JSON.** Antes, só
-  `application/json` era lido, e o problem+json chegava como texto na `message` de qualquer
-  status de erro.
+- **O cliente HTTP lê o texto do corpo de erro antes de tentar o JSON (#66).** Um 403 com
+  `Content-Type: application/json` e sem corpo dava `HTTP 403 error`. Agora dá `Access forbidden`.
+  Um corpo HTML declarado como `application/json` perdia o texto. Agora a `message` o mantém.
 - **Os 4xx sem classe própria mantêm o status real.** O 422, o 405 e o 410 viravam
   `ValidationError` com `status` 400. Agora o `status` é o da resposta. O construtor de
   `ValidationError` ganha o terceiro parâmetro `code`, com padrão 400.

@@ -20,7 +20,11 @@ import {
   INTEGRATION_TEST_CONFIG,
 } from './setup.js';
 import { NfeClient } from '../../src/core/client.js';
-import { AuthenticationError, PollingTimeoutError } from '../../src/core/errors/index.js';
+import {
+  AuthenticationError,
+  PermissionDeniedError,
+  PollingTimeoutError,
+} from '../../src/core/errors/index.js';
 import type { ServiceInvoice } from '../../src/core/types.js';
 
 const hasApiKey = !!process.env.NFE_API_KEY;
@@ -38,7 +42,9 @@ async function companyCanEmit(): Promise<boolean> {
     return (res.municipalTaxes?.length ?? 0) > 0;
   } catch (error) {
     // Credencial recusada não é "empresa sem inscrição": falha a suíte, não vira skip.
-    if (error instanceof AuthenticationError) throw error;
+    if (error instanceof AuthenticationError || error instanceof PermissionDeniedError) {
+      throw error;
+    }
     return false;
   }
 }
