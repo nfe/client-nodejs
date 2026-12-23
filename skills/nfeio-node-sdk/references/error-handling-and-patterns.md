@@ -10,7 +10,8 @@ All errors extend the base `NfeError` class:
 NfeError (base)
   HTTP errors (from API responses):
     AuthenticationError    (401)
-    ValidationError        (400, 422)
+    ValidationError        (400, 422 and other 4xx without a class of their own)
+    PermissionDeniedError  (403)
     NotFoundError          (404)
     ConflictError          (409)
     RateLimitError         (429)
@@ -45,7 +46,8 @@ class NfeError extends Error {
 | Error | Status | When | Key Details |
 |-------|--------|------|-------------|
 | `AuthenticationError` | 401 | Invalid/missing API key | Check `apiKey` config |
-| `ValidationError` | 400/422 | Bad request data | `details` has field-level errors |
+| `ValidationError` | 400/422/other 4xx | Bad request data | `details` has field-level errors; `status` is the real one |
+| `PermissionDeniedError` | 403 | Key lacks the permission | `reason`, `missingPermission?.key`, `title`, `detail`, `problemType` (the body's `type`; `type` stays the class name) |
 | `NotFoundError` | 404 | Resource doesn't exist | Check ID/access key |
 | `ConflictError` | 409 | Duplicate resource | Existing resource info in `details` |
 | `RateLimitError` | 429 | Too many requests | Auto-retried for GET/HEAD/PUT/DELETE only |
@@ -65,6 +67,7 @@ import {
   isNfeError,
   isAuthenticationError,
   isValidationError,
+  isPermissionDeniedError,
   isNotFoundError,
   isConnectionError,
   isTimeoutError,

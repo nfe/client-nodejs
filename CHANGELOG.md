@@ -21,6 +21,37 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
   - Os cabeçalhos que um recurso passa por pedido agora se mesclam sem diferenciar maiúsculas de
     minúsculas. Um `authorization` em minúsculas substitui o valor padrão. Antes, os dois valores
     iam juntos no mesmo cabeçalho.
+**O 403 da API vira `PermissionDeniedError` (#66).** Até a 6.0.3, o
+403 chegava como `ValidationError` com `status` 400. Agora ele chega como
+`PermissionDeniedError`, com `status` 403. Os outros 4xx sem classe própria, como o 422,
+continuam `ValidationError`, mas com o `status` real da resposta.
+
+**Quem pode notar:** código que trata o 403 com `instanceof ValidationError` ou
+`isValidationError`, ou que compara `error.status === 400` (ou `code`, `statusCode`) para
+reconhecer o 403 ou o 422. **O que fazer:** teste `isPermissionDeniedError(error)` antes de
+`isValidationError(error)`, e compare `status` com 403 e 422 onde fizer sentido. A
+`PermissionDeniedError` herda de `NfeError`, e não de `ValidationError`. O retry não muda:
+nenhum 4xx é repetido, exceto o 429.
+
+### Corrigido
+
+- **O 403 deixa de virar `ValidationError` com status 400 (#66).** O `ErrorFactory` ganha o caso
+  403. O erro novo, `PermissionDeniedError`, tem `status` 403 e expõe o `application/problem+json`
+  da API: `problemType` (o `type` do corpo), `title`, `detail`, `reason` e `missingPermission`
+  (por exemplo, `missingPermission.key === 'taxpayer:read'`). A `message` usa o `detail` ou o
+  `title`, e não mais o JSON cru. Um `HEAD` sem corpo, como `companies.exists`, dá
+  `PermissionDeniedError` com `status` 403 e `message` `Access forbidden`.
+- **O cliente HTTP lê o corpo de erro `application/problem+json` como JSON.** Antes, só
+  `application/json` era lido, e o problem+json chegava como texto na `message` de qualquer
+  status de erro.
+- **Os 4xx sem classe própria mantêm o status real.** O 422, o 405 e o 410 viravam
+  `ValidationError` com `status` 400. Agora o `status` é o da resposta. O construtor de
+  `ValidationError` ganha o terceiro parâmetro `code`, com padrão 400.
+
+### Adicionado
+
+- **`PermissionDeniedError`, `isPermissionDeniedError` e o tipo `MissingPermission`**, exportados
+  por `nfe-io`.
 
 ### Documentação
 

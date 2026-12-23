@@ -2868,6 +2868,7 @@ import {
   NfeError,
   AuthenticationError,
   ValidationError,
+  PermissionDeniedError,
   NotFoundError,
   RateLimitError,
   ServerError,
@@ -2884,7 +2885,8 @@ import {
 | Error Class | HTTP Status | Description |
 |-------------|-------------|-------------|
 | `AuthenticationError` | 401 | Invalid API key |
-| `ValidationError` | 400, 422 | Request validation failed |
+| `ValidationError` | 400, 422 and other 4xx | Request validation failed (`status` is the real one) |
+| `PermissionDeniedError` | 403 | The key is valid but lacks the permission (`reason`, `missingPermission`) |
 | `NotFoundError` | 404 | Resource not found |
 | `ConflictError` | 409 | Resource conflict |
 | `RateLimitError` | 429 | Rate limit exceeded |
