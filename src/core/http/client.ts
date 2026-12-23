@@ -340,7 +340,8 @@ export class HttpClient {
 
     try {
       const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
+      // `application/problem+json` (RFC 9457) também é JSON.
+      if (/json/i.test(contentType)) {
         errorData = await response.json();
       } else {
         errorData = await response.text();
