@@ -7,6 +7,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+## [6.1.0] - 2026-12-24
+
 ### Mudança de comportamento
 
 - **A chave de API vai no cabeçalho `Authorization`, sem prefixo (#65).** Até a 6.0.3, o SDK
@@ -84,8 +86,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 - **Sai o `typedoc`, com o script `docs`.** Nenhuma versão do `typedoc` usa um `minimatch`
   corrigido, e nenhum fluxo rodava o script.
 - **Sai o `rimraf`.** O script `clean` usa o `fs.rmSync` do Node.
-- `vite`, `cross-spawn`, `js-yaml`, `brace-expansion`, `postcss`, `source-map-js` e `nanoid` vêm
-  corrigidos pelo lockfile, dentro das faixas de versão que já existiam.
+- `vite`, `cross-spawn`, `js-yaml`, `brace-expansion`, `postcss`, `source-map-js`, `nanoid` e
+  `semver` vêm corrigidos pelo lockfile, dentro das faixas de versão que já existiam.
 
 ### Corrigido — registro, não código
 
@@ -1669,7 +1671,8 @@ SDK JavaScript legado com API baseada em callbacks.
 
 ## Links
 
-[Não lançado]: https://github.com/nfe/client-nodejs/compare/v6.0.3...HEAD
+[Não lançado]: https://github.com/nfe/client-nodejs/compare/v6.1.0...HEAD
+[6.1.0]: https://github.com/nfe/client-nodejs/compare/v6.0.3...v6.1.0
 [6.0.3]: https://github.com/nfe/client-nodejs/compare/v6.0.2...v6.0.3
 [6.0.2]: https://github.com/nfe/client-nodejs/compare/v6.0.1...v6.0.2
 [6.0.1]: https://github.com/nfe/client-nodejs/compare/v6.0.0...v6.0.1
