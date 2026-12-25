@@ -48,7 +48,8 @@ fallback para `apiKey`). Os demais usam `apiKey`. Veja
 
 :::note Chave de API v2 (`brs_` e `brg_`)
 A chave v2 vai no mesmo lugar da chave v1. O SDK envia a chave no cabeçalho
-`X-NFE-APIKEY`, que serve para as duas.
+`Authorization`, sem prefixo, que serve para as duas. Até a 6.0.3, o SDK enviava
+a chave no cabeçalho `X-NFE-APIKEY`.
 
 Crie a chave para **uma assinatura só** (prefixo `brs_`). A chave `brg_`, criada
 para a conta inteira ou para mais de uma assinatura, não alcança as rotas do SDK:

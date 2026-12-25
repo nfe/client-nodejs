@@ -7,6 +7,21 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+### Mudança de comportamento
+
+- **A chave de API vai no cabeçalho `Authorization`, sem prefixo (#65).** Até a 6.0.3, o SDK
+  enviava a chave no cabeçalho `X-NFE-APIKEY`, que a documentação pública não cita. Agora ele
+  envia `Authorization: <chave>`, a forma documentada. A API aceita os dois cabeçalhos, com a
+  chave v1 e com a chave v2 (`brs_`). A API pública do SDK não muda: nenhum método, tipo ou opção.
+  - **Quem pode notar:** testes com mock que conferem o nome do cabeçalho (nock, msw); regras de
+    log ou de proxy configuradas pelo nome `X-NFE-APIKEY`; proxy ou gateway em `baseUrl` que usa
+    ou reescreve o `Authorization`, ou que responde com redirect para a API.
+  - **O que fazer:** troque o nome do cabeçalho nos mocks e nas regras. Num proxy próprio,
+    repasse o `Authorization` sem alterar.
+  - Os cabeçalhos que um recurso passa por pedido agora se mesclam sem diferenciar maiúsculas de
+    minúsculas. Um `authorization` em minúsculas substitui o valor padrão. Antes, os dois valores
+    iam juntos no mesmo cabeçalho.
+
 ### Documentação
 
 - **Chave de API v2 (`brs_` e `brg_`)**: o `docs/configuration.md` explica como criar a chave
@@ -14,6 +29,10 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ### Segurança
 
+- **A chave de API não vai mais ao host de arquivos nos downloads de PDF e XML da NFS-e (#65).**
+  Esses downloads recebem um redirect 302 para outra origem. O `fetch` remove o `Authorization`
+  nesse salto, mas mantinha o `X-NFE-APIKEY`. As versões 3.0.0 a 6.0.3 enviavam a chave a esse
+  host. Com o `Authorization`, a chave fica no host da API. O download continua igual.
 - **Fechados os 26 alertas do Dependabot** (1 crítico, 11 altos, 13 médios, 1 baixo). Todos
   estavam em dependências de desenvolvimento. Nenhum chega a quem instala o `nfe-io`: o pacote
   não tem dependências de execução, e o código publicado não muda. O `npm audit` volta a 0.
@@ -28,6 +47,13 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 - **Sai o `rimraf`.** O script `clean` usa o `fs.rmSync` do Node.
 - `vite`, `cross-spawn`, `js-yaml`, `brace-expansion`, `postcss`, `source-map-js` e `nanoid` vêm
   corrigidos pelo lockfile, dentro das faixas de versão que já existiam.
+
+### Corrigido — registro, não código
+
+**A 3.0.0 não usava "Basic Auth".** A entrada 3.0.0 diz "Gestão automática de autenticação
+(Basic Auth)". Isso nunca descreveu o SDK 3.x. A 2.x enviava a chave no `Authorization`, com o
+prefixo `Basic`. Da 3.0.0 à 6.0.3, o SDK enviou a chave só no `X-NFE-APIKEY`. A partir desta
+versão, ele envia `Authorization: <chave>`, sem prefixo.
 
 ## [6.0.3] - 2026-12-11
 
