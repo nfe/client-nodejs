@@ -176,7 +176,8 @@ The SDK provides a rich error hierarchy. Every error extends `NfeError`:
 | Error Class | HTTP Status | When Thrown |
 |------------|-------------|-------------|
 | `AuthenticationError` | 401 | Invalid or missing API key |
-| `ValidationError` | 400/422 | Invalid request data |
+| `ValidationError` | 400/422 and other 4xx | Invalid request data (`status` is the real one) |
+| `PermissionDeniedError` | 403 | Key is valid but lacks the permission; has `reason`, `missingPermission.key` |
 | `NotFoundError` | 404 | Resource doesn't exist |
 | `ConflictError` | 409 | Duplicate or conflict |
 | `RateLimitError` | 429 | Too many requests |

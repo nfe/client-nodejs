@@ -340,10 +340,16 @@ export class HttpClient {
 
     try {
       const contentType = response.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        errorData = await response.json();
-      } else {
-        errorData = await response.text();
+      // Lê o texto primeiro: um corpo vazio ou inválido declarado como JSON não pode apagar a
+      // mensagem. `application/problem+json` (RFC 9457) também é JSON.
+      const text: string = await response.text();
+      errorData = text;
+      if (text.trim() !== '' && /json/i.test(contentType)) {
+        try {
+          errorData = JSON.parse(text);
+        } catch {
+          // Corpo que não é JSON: segue o texto cru.
+        }
       }
     } catch {
       // Ignore parse errors, use status as fallback

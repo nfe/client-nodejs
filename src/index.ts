@@ -356,7 +356,8 @@ export type {
  *
  * @see {@link NfeError} - Base error class for all SDK errors
  * @see {@link AuthenticationError} - Thrown when API key is invalid (401)
- * @see {@link ValidationError} - Thrown when request validation fails (400, 422)
+ * @see {@link ValidationError} - Thrown when request validation fails (400, 422 and other 4xx)
+ * @see {@link PermissionDeniedError} - Thrown when the API denies the permission (403)
  * @see {@link NotFoundError} - Thrown when resource not found (404)
  * @see {@link RateLimitError} - Thrown when rate limit exceeded (429)
  * @see {@link ServerError} - Thrown on server errors (500, 502, 503)
@@ -371,6 +372,7 @@ export {
   // HTTP errors
   AuthenticationError,
   ValidationError,
+  PermissionDeniedError,
   NotFoundError,
   ConflictError,
   RateLimitError,
@@ -392,6 +394,7 @@ export {
   isNfeError,
   isAuthenticationError,
   isValidationError,
+  isPermissionDeniedError,
   isNotFoundError,
   isConnectionError,
   isTimeoutError,
@@ -405,6 +408,7 @@ export {
   // Error types
   ErrorTypes,
   type ErrorType,
+  type MissingPermission,
 } from './core/errors/index.js';
 
 // ============================================================================

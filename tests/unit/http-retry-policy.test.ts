@@ -228,13 +228,11 @@ describe('retentativa por método e por fase da falha', () => {
     });
   });
 
-  describe.each([400, 401, 404, 409, 422])('resposta %i', status => {
+  describe.each([400, 401, 403, 404, 409, 422])('resposta %i', status => {
     it.each([...IDEMPOTENT, ...NOT_IDEMPOTENT])('%s sai uma vez só', async method => {
       fetchMock.mockResolvedValue(jsonResponse(status, { message: `HTTP ${status}` }));
       const error = await failureOf(send(client(), method));
-      // O 422 chega com status 400 (ValidationError), defeito conhecido e fora desta correção.
-      expect(error.status).toBeGreaterThanOrEqual(400);
-      expect(error.status).toBeLessThan(500);
+      expect(error.status).toBe(status);
       expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(error.outcomeUnknown).toBeUndefined();
     });
