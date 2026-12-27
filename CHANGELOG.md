@@ -12,6 +12,8 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 - **O README ganhou a tabela de versões suportadas.** Ela diz que as correções saem na 6.x, que a
   6.0.3 é a menor versão sem aviso no npm e por que cada faixa anterior foi depreciada. O título
   do README, que ainda dizia v5, passa a dizer v6.
+- **O guia de migração não manda mais ficar na 3.x.** A seção v3 → v4 indicava `nfe-io@^3.2` para
+  Node.js 18 e 20. Essa linha agora está depreciada.
 
 ### Depreciado — registro, não código
 
