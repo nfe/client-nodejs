@@ -286,7 +286,8 @@ describe('NfeClient.pollUntilComplete()', () => {
       await client.pollUntilComplete('/v1/companies/test-id/serviceinvoices/test-invoice-id');
 
       const headers = fetchMock.mock.calls[0]![1].headers as Record<string, string>;
-      expect(headers['X-NFE-APIKEY']).toBe(TEST_API_KEY);
+      expect(headers['Authorization']).toBe(TEST_API_KEY);
+      expect(headers['X-NFE-APIKEY']).toBeUndefined();
       expect(headers['User-Agent']).toContain('nfe-io@');
     });
 

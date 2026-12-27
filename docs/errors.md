@@ -18,8 +18,9 @@ falha; use `instanceof` ou os **type guards** para ramificar.
 | Classe | Quando ocorre |
 |---|---|
 | `NfeError` | Base de todos os erros do SDK. |
-| `ValidationError` | 400 / validação local (inputs inválidos) — lançado **antes** do HTTP quando possível. |
+| `ValidationError` | 400, 422 e os outros 4xx sem classe própria (com o status real da resposta) / validação local (inputs inválidos) — lançado **antes** do HTTP quando possível. |
 | `AuthenticationError` | 401 (chave inválida/ausente). |
+| `PermissionDeniedError` | 403 (a chave é válida, mas não tem a permissão). Expõe o problem+json da API. |
 | `NotFoundError` | 404. |
 | `ConflictError` | 409. |
 | `RateLimitError` | 429 (limite de requisições excedido). |
@@ -36,6 +37,7 @@ falha; use `instanceof` ou os **type guards** para ramificar.
 import {
   isNfeError, isValidationError, isAuthenticationError,
   isNotFoundError, isTimeoutError, isConnectionError, isPollingTimeoutError,
+  isPermissionDeniedError,
 } from 'nfe-io';
 
 try {
@@ -43,6 +45,8 @@ try {
 } catch (err) {
   if (isValidationError(err)) {
     // erro de dados — corrija o payload
+  } else if (isPermissionDeniedError(err)) {
+    // 403 — falta permissão à chave; veja a seção abaixo
   } else if (isPollingTimeoutError(err)) {
     // ainda processando — reconsulte depois com retrieve()
   } else if (isNfeError(err)) {
@@ -52,6 +56,45 @@ try {
   }
 }
 ```
+
+## Recusa de permissão (403)
+
+O 403 vira `PermissionDeniedError`, com `status` 403. Até a 6.0.3, ele chegava como
+`ValidationError` com `status` 400.
+
+Quando a API responde `application/problem+json`, o erro expõe o corpo em propriedades:
+
+| Propriedade | Origem no corpo | Exemplo |
+|---|---|---|
+| `problemType` | `type` | `https://nfe.io/problems/token/permission-not-granted` |
+| `title` | `title` | `Permission not granted` |
+| `detail` | `detail` | texto do motivo |
+| `reason` | `reason` | `token.permission_not_granted`, `token.resource_out_of_scope` |
+| `missingPermission` | `missingPermission` | `{ key: 'taxpayer:read', ... }` |
+
+O campo `type` do erro continua sendo o nome da classe (`'PermissionDeniedError'`), como em todo
+`NfeError`. Por isso o `type` do corpo se chama `problemType`. A `message` usa o `detail` e,
+sem ele, o `title`. O corpo inteiro fica em `details`.
+
+```typescript
+import { isPermissionDeniedError } from 'nfe-io';
+
+try {
+  await nfe.companies.list();
+} catch (err) {
+  if (isPermissionDeniedError(err)) {
+    console.error(err.reason, err.missingPermission?.key);
+  } else {
+    throw err;
+  }
+}
+```
+
+Sem corpo (um `HEAD`, como em `companies.exists`), as propriedades do problem+json ficam ausentes,
+e a `message` é `Access forbidden`. O SDK não repete um 403.
+
+Os outros 4xx sem classe própria, como o 422, continuam `ValidationError`, agora com o `status`
+real da resposta.
 
 ## Retry
 

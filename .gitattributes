@@ -33,7 +33,7 @@
 .gitattributes text eol=lf
 .npmignore text eol=lf
 .npmrc text eol=lf
-.eslintrc* text eol=lf
+eslint.config.* text eol=lf
 .prettierrc* text eol=lf
 tsconfig*.json text eol=lf
 package*.json text eol=lf
@@ -143,7 +143,7 @@ docs/ export-ignore
 *.test.* export-ignore
 *.spec.* export-ignore
 .travis.yml export-ignore
-.eslintrc* export-ignore
+eslint.config.* export-ignore
 .prettierrc* export-ignore
 tsconfig*.json export-ignore
 vitest.config.ts export-ignore

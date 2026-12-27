@@ -104,8 +104,81 @@ export class AuthenticationError extends NfeError {
 export class ValidationError extends NfeError {
   public override readonly type = 'ValidationError';
 
-  constructor(message = 'Invalid request data', details?: unknown) {
-    super(message, details, 400);
+  /**
+   * @param code Status HTTP real da resposta. O padrão é 400. Os outros 4xx sem classe própria
+   * (como o 422) chegam aqui com o status que a API devolveu.
+   */
+  constructor(message = 'Invalid request data', details?: unknown, code = 400) {
+    super(message, details, code);
+  }
+}
+
+/** Permissão que a chave de API não tem, como a API informa em `missingPermission`. */
+export interface MissingPermission {
+  /** Chave da permissão, por exemplo `taxpayer:read`. */
+  key: string;
+  [field: string]: unknown;
+}
+
+/** Lê o corpo de erro como objeto. Aceita objeto já lido ou texto com JSON. */
+function readProblemBody(details: unknown): Record<string, unknown> | undefined {
+  let body = details;
+  if (typeof body === 'string') {
+    const text = body.trim();
+    if (!text.startsWith('{')) return undefined;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return undefined;
+  return body as Record<string, unknown>;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * A API recusou a permissão (403). A chave é válida, mas não tem acesso ao recurso.
+ *
+ * Não herda de `ValidationError`: o pedido não tem dado inválido. Quem testava `instanceof
+ * ValidationError` para tratar o 403 passa a testar `PermissionDeniedError`.
+ *
+ * Quando o corpo é `application/problem+json`, o erro expõe `problemType`, `title`, `detail`,
+ * `reason` e `missingPermission`. O campo `type` continua sendo o nome da classe, como em todo
+ * `NfeError`; por isso o campo `type` do corpo se chama `problemType`. Sem corpo (um `HEAD`), esses
+ * campos ficam ausentes.
+ */
+export class PermissionDeniedError extends NfeError {
+  public override readonly type = 'PermissionDeniedError';
+
+  /** Campo `type` do problem+json: URL do tipo do problema. */
+  public readonly problemType?: string | undefined;
+  public readonly title?: string | undefined;
+  public readonly detail?: string | undefined;
+  /** Código de motivo, como `token.permission_not_granted` ou `token.resource_out_of_scope`. */
+  public readonly reason?: string | undefined;
+  /** Permissão que falta. Só vem em `token.permission_not_granted`. */
+  public readonly missingPermission?: MissingPermission | undefined;
+
+  constructor(message = 'Access forbidden', details?: unknown) {
+    super(message, details, 403);
+    const body = readProblemBody(details);
+    if (!body) return;
+    this.problemType = optionalString(body.type);
+    this.title = optionalString(body.title);
+    this.detail = optionalString(body.detail);
+    this.reason = optionalString(body.reason);
+    const missing = body.missingPermission;
+    if (
+      typeof missing === 'object' &&
+      missing !== null &&
+      typeof (missing as Record<string, unknown>).key === 'string'
+    ) {
+      this.missingPermission = missing as MissingPermission;
+    }
   }
 }
 
@@ -205,6 +278,8 @@ export class ErrorFactory {
         return new ValidationError(errorMessage, data);
       case 401:
         return new AuthenticationError(errorMessage, data);
+      case 403:
+        return new PermissionDeniedError(errorMessage, data);
       case 404:
         return new NotFoundError(errorMessage, data);
       case 409:
@@ -218,7 +293,7 @@ export class ErrorFactory {
         return new ServerError(errorMessage, data, status);
       default:
         if (status >= 400 && status < 500) {
-          return new ValidationError(errorMessage, data);
+          return new ValidationError(errorMessage, data, status);
         }
         if (status >= 500) {
           return new ServerError(errorMessage, data, status);
@@ -296,6 +371,10 @@ export function isValidationError(error: unknown): error is ValidationError {
   return error instanceof ValidationError;
 }
 
+export function isPermissionDeniedError(error: unknown): error is PermissionDeniedError {
+  return error instanceof PermissionDeniedError;
+}
+
 export function isNotFoundError(error: unknown): error is NotFoundError {
   return error instanceof NotFoundError;
 }
@@ -330,6 +409,7 @@ export const ErrorTypes = {
   NfeError,
   AuthenticationError,
   ValidationError,
+  PermissionDeniedError,
   NotFoundError,
   ConflictError,
   RateLimitError,

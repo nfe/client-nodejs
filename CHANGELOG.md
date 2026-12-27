@@ -29,6 +29,94 @@ a mostrar o motivo e a versão de destino.
 A 3.2.1 entra apesar de ser a única versão para Node.js 18 e 20: tem os mesmos métodos quebrados
 da 4.x e da 5.x, e o Node.js dela já está fora de suporte. A 6.0.0 fica de fora: o bug corrigido
 na 6.0.1 era latente.
+## [6.1.0] - 2026-12-24
+
+### Mudança de comportamento
+
+- **A chave de API vai no cabeçalho `Authorization`, sem prefixo (#65).** Até a 6.0.3, o SDK
+  enviava a chave no cabeçalho `X-NFE-APIKEY`, que a documentação pública não cita. Agora ele
+  envia `Authorization: <chave>`, a forma documentada. A API aceita os dois cabeçalhos, com a
+  chave v1 e com a chave v2 (`brs_`). A API pública do SDK não muda: nenhum método, tipo ou opção.
+  - **Quem pode notar:** testes com mock que conferem o nome do cabeçalho (nock, msw); regras de
+    log ou de proxy configuradas pelo nome `X-NFE-APIKEY`; proxy ou gateway em `baseUrl` que usa
+    ou reescreve o `Authorization`, ou que responde com redirect para a API.
+  - **O que fazer:** troque o nome do cabeçalho nos mocks e nas regras. Num proxy próprio,
+    repasse o `Authorization` sem alterar.
+  - Os cabeçalhos que um recurso passa por pedido agora se mesclam sem diferenciar maiúsculas de
+    minúsculas. Um `authorization` em minúsculas substitui o valor padrão. Antes, os dois valores
+    iam juntos no mesmo cabeçalho.
+- **O 403 da API vira `PermissionDeniedError` (#66).** Até a 6.0.3, o 403 chegava como
+  `ValidationError` com `status` 400. Agora ele chega como `PermissionDeniedError`, com `status`
+  403. Os outros 4xx sem classe própria, como o 422, continuam `ValidationError`, mas com o
+  `status` real da resposta. O retry não muda: nenhum 4xx é repetido, exceto o 429.
+  - **Quem pode notar:** código que trata o 403 com `instanceof ValidationError` ou
+    `isValidationError`; código que compara `error.status` (ou `code`, `statusCode`) com 400 para
+    reconhecer o 403 ou o 422.
+  - **O que fazer:** teste `isPermissionDeniedError(error)` antes de `isValidationError(error)` e
+    compare `status` com 403 e 422 onde fizer sentido. `PermissionDeniedError` herda de
+    `NfeError`, e não de `ValidationError`.
+- **O corpo `application/problem+json` passa a ser lido como JSON, em qualquer status de erro
+  (#66).** Antes, `details` era o texto do corpo e a `message` era o JSON cru. Agora `details` é
+  o objeto, e a `message` usa o `detail` ou, sem ele, o `title`.
+  - **Quem pode notar:** código que faz `JSON.parse(error.message)`, que lê `error.details` ou
+    `error.raw` como string, ou que compara a `message` com o JSON cru.
+  - **O que fazer:** leia os campos direto de `error.details` (por exemplo, `details.reason`). No
+    403, use as propriedades `reason`, `detail` e `missingPermission` do erro.
+- Um corpo vazio ou inválido, mesmo declarado como JSON, não apaga mais a mensagem: o erro usa o
+  texto cru, ou a mensagem padrão do status quando não há corpo.
+
+### Corrigido
+
+- **O 403 deixa de virar `ValidationError` com status 400 (#66).** O `ErrorFactory` ganha o caso
+  403. O erro novo, `PermissionDeniedError`, tem `status` 403 e expõe o `application/problem+json`
+  da API: `problemType` (o `type` do corpo), `title`, `detail`, `reason` e `missingPermission`
+  (por exemplo, `missingPermission.key === 'taxpayer:read'`). A `message` usa o `detail` ou o
+  `title`, e não mais o JSON cru. Um `HEAD` sem corpo, como `companies.exists`, dá
+  `PermissionDeniedError` com `status` 403 e `message` `Access forbidden`.
+- **O cliente HTTP lê o texto do corpo de erro antes de tentar o JSON (#66).** Um 403 com
+  `Content-Type: application/json` e sem corpo dava `HTTP 403 error`. Agora dá `Access forbidden`.
+  Um corpo HTML declarado como `application/json` perdia o texto. Agora a `message` o mantém.
+- **Os 4xx sem classe própria mantêm o status real.** O 422, o 405 e o 410 viravam
+  `ValidationError` com `status` 400. Agora o `status` é o da resposta. O construtor de
+  `ValidationError` ganha o terceiro parâmetro `code`, com padrão 400.
+
+### Adicionado
+
+- **`PermissionDeniedError`, `isPermissionDeniedError` e o tipo `MissingPermission`**, exportados
+  por `nfe-io`.
+
+### Documentação
+
+- **Chave de API v2 (`brs_` e `brg_`)**: o `docs/configuration.md` explica como criar a chave
+  para uma assinatura só, a permissão "Consultar emitente" e o que a chave v2 não lê.
+
+### Segurança
+
+- **A chave de API não vai mais ao host de arquivos nos downloads de PDF e XML da NFS-e (#65).**
+  Esses downloads recebem um redirect 302 para outra origem. O `fetch` remove o `Authorization`
+  nesse salto, mas mantinha o `X-NFE-APIKEY`. As versões 3.0.0 a 6.0.3 enviavam a chave a esse
+  host. Com o `Authorization`, a chave fica no host da API. O download continua igual.
+- **Fechados os 26 alertas do Dependabot** (1 crítico, 11 altos, 13 médios, 1 baixo). Todos
+  estavam em dependências de desenvolvimento. Nenhum chega a quem instala o `nfe-io`: o pacote
+  não tem dependências de execução, e o código publicado não muda. O `npm audit` volta a 0.
+- **`vitest`, `@vitest/coverage-v8` e `@vitest/ui` sobem para a 4.1.12**, que corrige o Vitest e
+  o `@vitest/mocker`.
+- **ESLint 8 → 10.** O ESLint 8 está sem suporte desde outubro de 2024 e usava o `glob` 7, que
+  não tem correção antes da 14.0.6. A configuração passa para o formato flat (`eslint.config.js`
+  no lugar de `.eslintrc.cjs`), com as mesmas regras: o lint dá o mesmo resultado de antes.
+  `@typescript-eslint/*` sobem para a 8.74, que usa o `minimatch` 11.
+- **Sai o `typedoc`, com o script `docs`.** Nenhuma versão do `typedoc` usa um `minimatch`
+  corrigido, e nenhum fluxo rodava o script.
+- **Sai o `rimraf`.** O script `clean` usa o `fs.rmSync` do Node.
+- `vite`, `cross-spawn`, `js-yaml`, `brace-expansion`, `postcss`, `source-map-js`, `nanoid` e
+  `semver` vêm corrigidos pelo lockfile, dentro das faixas de versão que já existiam.
+
+### Corrigido — registro, não código
+
+**A 3.0.0 não usava "Basic Auth".** A entrada 3.0.0 diz "Gestão automática de autenticação
+(Basic Auth)". Isso nunca descreveu o SDK 3.x. A 2.x enviava a chave no `Authorization`, com o
+prefixo `Basic`. Da 3.0.0 à 6.0.3, o SDK enviou a chave só no `X-NFE-APIKEY`. A partir desta
+versão, ele envia `Authorization: <chave>`, sem prefixo.
 
 ## [6.0.3] - 2026-12-11
 
@@ -1605,7 +1693,8 @@ SDK JavaScript legado com API baseada em callbacks.
 
 ## Links
 
-[Não lançado]: https://github.com/nfe/client-nodejs/compare/v6.0.3...HEAD
+[Não lançado]: https://github.com/nfe/client-nodejs/compare/v6.1.0...HEAD
+[6.1.0]: https://github.com/nfe/client-nodejs/compare/v6.0.3...v6.1.0
 [6.0.3]: https://github.com/nfe/client-nodejs/compare/v6.0.2...v6.0.3
 [6.0.2]: https://github.com/nfe/client-nodejs/compare/v6.0.1...v6.0.2
 [6.0.1]: https://github.com/nfe/client-nodejs/compare/v6.0.0...v6.0.1

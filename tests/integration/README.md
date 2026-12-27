@@ -175,11 +175,11 @@ Tests automatically cleanup created resources:
 ```bash
 # List companies
 curl -X GET https://api.nfe.io/v1/companies \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: YOUR_API_KEY"
 
 # Delete company
 curl -X DELETE https://api.nfe.io/v1/companies/{id} \
-  -H "Authorization: Bearer YOUR_API_KEY"
+  -H "Authorization: YOUR_API_KEY"
 ```
 
 ## ⏱️ Timeouts

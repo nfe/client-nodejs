@@ -59,13 +59,14 @@ describe('resolução de credencial por família de host', () => {
     vi.restoreAllMocks();
   });
 
-  /** Dispara a chamada e devolve a chave que foi para o header X-NFE-APIKEY. */
+  /** Dispara a chamada e devolve a chave que foi para o header Authorization. */
   async function keyOnWire(call: (c: NfeClient) => Promise<unknown>): Promise<string> {
     const client = new NfeClient({ apiKey: MAIN_KEY, dataApiKey: DATA_KEY });
     await call(client).catch(() => undefined); // erros de parse não importam aqui
     expect(fetchMock).toHaveBeenCalled();
     const init = fetchMock.mock.calls[0]![1] as { headers: Record<string, string> };
-    return init.headers['X-NFE-APIKEY']!;
+    expect(init.headers['X-NFE-APIKEY']).toBeUndefined();
+    return init.headers['Authorization']!;
   }
 
   describe('hosts fiscais usam a chave main', () => {
@@ -112,7 +113,8 @@ describe('resolução de credencial por família de host', () => {
 
       for (const call of fetchMock.mock.calls) {
         const init = call[1] as { headers: Record<string, string> };
-        expect(init.headers['X-NFE-APIKEY']).toBe(MAIN_KEY);
+        expect(init.headers['Authorization']).toBe(MAIN_KEY);
+        expect(init.headers['X-NFE-APIKEY']).toBeUndefined();
       }
     });
 

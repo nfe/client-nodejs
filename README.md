@@ -852,6 +852,7 @@ import {
   NfeError, 
   AuthenticationError, 
   ValidationError,
+  PermissionDeniedError,
   NotFoundError,
   RateLimitError 
 } from 'nfe-io';
@@ -863,6 +864,8 @@ try {
     console.error('Chave API inválida:', erro.message);
   } else if (erro instanceof ValidationError) {
     console.error('Dados inválidos:', erro.details);
+  } else if (erro instanceof PermissionDeniedError) {
+    console.error('Sem permissão:', erro.missingPermission?.key ?? erro.message);
   } else if (erro instanceof NotFoundError) {
     console.error('Recurso não encontrado:', erro.message);
   } else if (erro instanceof RateLimitError) {
