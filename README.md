@@ -59,20 +59,29 @@ pnpm add nfe-io
 
 ## 📅 Versões suportadas
 
+Use a 6.0.3 ou posterior. As correções e novidades saem na 6.x, e todas as versões anteriores à
+6.0.3 estão depreciadas no npm.
+
 | Versão | Node.js | Situação | Motivo |
 |--------|---------|----------|--------|
-| **6.x** | 22+ | Suportada | Recebe correções e novidades |
-| 4.x e 5.x | 22+ | Depreciada no npm | Há métodos que nunca alcançaram a API, corrigidos na 6.0.0. Veja a [migração v5 → v6](MIGRATION.md#v5--v6) |
-| 3.2.1 | 18 e 20 | Depreciada no npm | Última versão para Node.js 18 e 20, ambos fora de suporte, e sem as correções da 6.x |
-| 3.0.2 a 3.2.0 | 18+ | Depreciada no npm | `validateSignature()` rejeita toda assinatura legítima de webhook |
-| 2.0.0 e anteriores | 0.8+ (2.0.0: 12+) | Depreciada no npm | Não verifica o certificado TLS da API (`rejectUnauthorized: false`), e os webhooks chamam `/v1/hooks`, que a API não serve mais (`404`). Veja a [migração da v2](#-migração-da-v2) |
+| **6.0.3 ou posterior** | 22+ | Suportada | Recebe correções e novidades |
+| 6.0.0 a 6.0.2 | 22+ | Depreciada no npm | Pode emitir nota em duplicidade. Atualize para a 6.0.3 ou posterior |
+| 4.0.0 a 5.2.0 | 22+ | Depreciada no npm, sem suporte | Pode emitir nota em duplicidade, e há métodos que nunca alcançaram a API. Veja a [migração v5 → v6](MIGRATION.md#v5--v6) |
+| 3.2.1 | 18+ | Depreciada no npm, sem suporte | Os mesmos problemas da 4.x e da 5.x |
+| 3.0.2 a 3.2.0 | 18+ | Depreciada no npm, sem suporte | Os mesmos problemas, e `validateSignature()` rejeita toda assinatura legítima de webhook |
+| 2.0.0 e anteriores | 0.8+ (2.0.0: 12+) | Depreciada no npm, sem suporte | Não verifica o certificado TLS da API, e os webhooks chamam `/v1/hooks`, que a API não serve mais (`404`). Veja a [migração da v2](#-migração-da-v2) |
+
+**Por que a nota pode sair em duplicidade:** da 3.0.2 à 6.0.2, o SDK repete sozinho o `POST` de
+emissão depois de timeout, falha de rede, 429 ou 5xx. Se a API já tinha processado o primeiro
+pedido, a repetição emite outra nota. Se você ainda não pode atualizar, crie um cliente só para
+emissão com `retryConfig: { maxRetries: 0, baseDelay: 1000 }`.
 
 Depreciar não remove a versão do npm nem quebra quem já a instalou. O `npm install` passa a
 mostrar um aviso com o motivo e a versão de destino. Para saber qual versão o seu projeto usa,
 rode `npm ls nfe-io`.
 
-Só a 6.x recebe correções. Quem está em Node.js 18 ou 20, fora de suporte desde abril de 2025 e
-abril de 2026, precisa atualizar para Node.js 22 antes de instalar a 6.x. O roteiro começa na
+O Node.js 18 e o 20 estão fora de suporte desde abril de 2025 e abril de 2026. Quem usa um deles
+precisa atualizar para o Node.js 22 antes de instalar a 6.x. O roteiro começa na
 [migração v3 → v4](MIGRATION.md#v3--v4).
 
 ## 🚀 Início Rápido
