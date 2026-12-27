@@ -224,7 +224,10 @@ node --version  # deve ser >= 22
 npm install nfe-io@^4
 ```
 
-Se você ainda precisa de Node 18/20, permaneça no `nfe-io@^3.2`.
+> ⚠️ **A 3.x, a 4.x e a 5.x estão depreciadas no npm.** Elas podem emitir nota em duplicidade
+> (veja as [versões suportadas](README.md#-versões-suportadas)). Quem está em Node.js 18 ou 20 deve
+> atualizar para o Node.js 22 e instalar a 6.x direto, com `npm install nfe-io@6`. Siga também as
+> seções [v4 → v5](#v4--v5) e [v5 → v6](#v5--v6).
 
 Internamente, a v4 moderniza o toolchain de build (tsup → tsdown/Rolldown, vitest 4) e corrige alertas de segurança em dependências de desenvolvimento — nada disso afeta o código consumidor.
 

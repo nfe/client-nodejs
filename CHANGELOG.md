@@ -7,6 +7,38 @@ e este projeto adere ao [Versionamento Semântico](https://semver.org/lang/pt-BR
 
 ## [Não lançado]
 
+### Documentação
+
+- **O README ganhou a tabela de versões suportadas.** Ela diz que as correções saem na 6.x, que a
+  6.0.3 é a menor versão sem aviso no npm e por que cada faixa anterior foi depreciada. O título
+  do README, que ainda dizia v5, passa a dizer v6.
+- **O guia de migração não manda mais ficar na 3.x.** A seção v3 → v4 indicava `nfe-io@^3.2` para
+  Node.js 18 e 20. Essa linha agora está depreciada.
+
+### Depreciado — registro, não código
+
+**Todas as versões anteriores à 6.0.3 estão depreciadas no npm desde 2026-12-27.** As anteriores à
+3.0.0 já tinham o aviso desde outubro. Nenhum pacote publicado mudou: quem já instalou continua
+funcionando, e o `npm install` dessas versões passa a mostrar o aviso.
+
+| Faixa | Aviso no npm |
+|---|---|
+| `<3.0.0` | Sem suporte e sem verificação de certificado TLS. Atualize para nfe-io@6. |
+| `>=3.0.0 <3.2.1` | Sem suporte: rejeita webhooks válidos e pode emitir nota em duplicidade. Atualize para nfe-io@6. |
+| `>=3.2.1 <6.0.0` | Sem suporte: pode emitir nota em duplicidade. Atualize para nfe-io@6. |
+| `>=6.0.0 <6.0.3` | Pode emitir nota em duplicidade. Atualize para nfe-io@6.0.3 ou posterior. |
+
+- **Nota em duplicidade (3.0.2 a 6.0.2):** com a configuração padrão, um `create` que recebe 503 ou
+  dá timeout envia o mesmo `POST` até quatro vezes. Se a API processou o primeiro, a nota pode sair
+  mais de uma vez. Corrigido na 6.0.3 (#62).
+- **Webhooks válidos rejeitados (3.0.2 a 3.2.0):** `validateSignature()` devolve `false` para toda
+  assinatura legítima. Corrigido na 3.2.1.
+- **Certificado TLS (até a 2.0.0):** `lib/BaseResource.js` passa `rejectUnauthorized: false` e
+  `strictSSL: false`. O recurso de webhooks também chama `/v1/hooks`, que a API não serve mais
+  (`404`).
+- **Métodos que nunca alcançaram a API (até a 5.2.0):** corrigidos na 6.0.0. Veja a
+  [migração v5 → v6](MIGRATION.md#v5--v6).
+
 ## [6.1.0] - 2026-12-24
 
 ### Mudança de comportamento
